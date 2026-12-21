@@ -1,0 +1,92 @@
+use axum::Extension;
+use axum::Json;
+use axum::extract::State;
+use serde::{Deserialize, Serialize};
+use validator::Validate;
+
+use crate::auth::Role;
+use crate::auth::guard::AuthUser;
+use crate::auth::jwt;
+use crate::error::{AppError, AppResult};
+use crate::repo::UserRec;
+use crate::respond::{ok, ok_empty};
+use crate::state::AppState;
+
+#[derive(Debug, Deserialize, Validate)]
+pub struct LoginIn {
+    #[validate(length(min = 1, message = "请输入用户名"))]
+    pub username: String,
+    #[validate(length(min = 1, message = "请输入密码"))]
+    pub password: String,
+}
+
+/// UserMe（docs/API.md 通用资源结构）
+#[derive(Serialize)]
+pub struct UserMe {
+    pub id: uuid::Uuid,
+    pub username: String,
+    pub nickname: String,
+    pub avatar: Option<String>,
+    pub roles: Vec<Role>,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+}
+
+impl From<&UserRec> for UserMe {
+    fn from(r: &UserRec) -> Self {
+        Self {
+            id: r.id,
+            username: r.username.clone(),
+            nickname: r.nickname.clone(),
+            avatar: r.avatar.clone(),
+            roles: r.roles.clone(),
+            created_at: r.created_at,
+        }
+    }
+}
+
+const BAD_CREDENTIALS: &str = "用户名或密码错误";
+const TOKEN_EXPIRED: &str = "登录已过期，请重新登录";
+
+pub async fn login(
+    State(state): State<AppState>,
+    Json(body): Json<LoginIn>,
+) -> AppResult<Json<serde_json::Value>> {
+    body.validate()?;
+    let rec = state
+        .users
+        .verify_login(&body.username, &body.password)
+        .ok_or_else(|| AppError::BadRequest(BAD_CREDENTIALS.to_string()))?;
+    if rec.status == 0 {
+        return Err(AppError::Forbidden("账号已停用".to_string()));
+    }
+    let (token, expires_in) = jwt::issue(
+        &state.config.jwt_secret,
+        state.config.jwt_expires_secs,
+        rec.id,
+        &rec.username,
+        &rec.roles,
+    )?;
+    tracing::info!(user = %rec.username, "login ok");
+    ok(serde_json::json!({
+        "token": token,
+        "expires_in": expires_in,
+        "user": UserMe::from(&rec),
+    }))
+}
+
+pub async fn logout(Extension(user): Extension<AuthUser>) -> AppResult<Json<serde_json::Value>> {
+    tracing::info!(user = %user.username, "logout");
+    ok_empty()
+}
+
+pub async fn me(
+    State(state): State<AppState>,
+    Extension(user): Extension<AuthUser>,
+) -> AppResult<Json<serde_json::Value>> {
+    // token 有效但账号已被删除 → 视为失效
+    let rec = state
+        .users
+        .find_by_id(user.id)
+        .ok_or_else(|| AppError::Unauthorized(TOKEN_EXPIRED.to_string()))?;
+    ok(UserMe::from(&rec))
+}

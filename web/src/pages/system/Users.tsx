@@ -1,0 +1,374 @@
+import { useEffect, useState } from "react";
+import {
+  App,
+  Button,
+  Form,
+  Input,
+  Modal,
+  Popconfirm,
+  Select,
+  Space,
+  Switch,
+  Table,
+  Tag,
+  type TableProps,
+} from "antd";
+import { PlusOutlined, SearchOutlined } from "@ant-design/icons";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import dayjs from "dayjs";
+import { api } from "../../api/http";
+import type { PageData, RoleCode, RoleItem, UserRow } from "../../api/types";
+import { allows } from "../../auth/role";
+import Auth from "../../components/Auth";
+import { useAuth } from "../../store/auth";
+
+interface UserFormValues {
+  username: string;
+  nickname: string;
+  password?: string;
+  roles: RoleCode[];
+  status: 0 | 1;
+}
+
+const ROLE_COLOR: Record<RoleCode, string> = {
+  super_admin: "red",
+  admin: "blue",
+  viewer: "default",
+};
+
+export default function Users() {
+  const { message } = App.useApp();
+  const queryClient = useQueryClient();
+  const me = useAuth((s) => s.user);
+  const isSuper = allows(me?.roles ?? [], "super_admin");
+
+  const [page, setPage] = useState(1);
+  const [size, setSize] = useState(20);
+  const [keywordInput, setKeywordInput] = useState("");
+  const [keyword, setKeyword] = useState("");
+
+  // 编辑弹窗：editing 为 null 表示新建
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editing, setEditing] = useState<UserRow | null>(null);
+  const [form] = Form.useForm<UserFormValues>();
+
+  // 重置密码弹窗
+  const [resetTarget, setResetTarget] = useState<UserRow | null>(null);
+  const [resetForm] = Form.useForm<{ password: string }>();
+
+  const listQuery = useQuery({
+    queryKey: ["users", page, size, keyword],
+    queryFn: () =>
+      api.get<PageData<UserRow>>("/users", {
+        params: { page, size, ...(keyword ? { keyword } : {}) },
+      }),
+  });
+
+  const rolesQuery = useQuery({
+    queryKey: ["roles"],
+    queryFn: () => api.get<RoleItem[]>("/roles"),
+  });
+
+  // 非 super_admin 隐藏 super_admin 选项（与后端约束镜像）
+  const roleOptions = (rolesQuery.data ?? [])
+    .filter((r) => isSuper || r.code !== "super_admin")
+    .map((r) => ({ value: r.code, label: r.name }));
+  const roleName = (code: RoleCode) =>
+    (rolesQuery.data ?? []).find((r) => r.code === code)?.name ?? code;
+
+  const refresh = () => queryClient.invalidateQueries({ queryKey: ["users"] });
+
+  const saveMutation = useMutation({
+    mutationFn: (values: UserFormValues) =>
+      editing
+        ? api.put<null>(`/users/${editing.id}`, {
+            nickname: values.nickname,
+            roles: values.roles,
+            status: values.status,
+          })
+        : api.post<null>("/users", {
+            username: values.username,
+            nickname: values.nickname,
+            password: values.password,
+            roles: values.roles,
+            status: values.status,
+          }),
+    onSuccess: () => {
+      message.success(editing ? "更新成功" : "创建成功");
+      setModalOpen(false);
+      refresh();
+    },
+  });
+
+  const resetMutation = useMutation({
+    mutationFn: ({ id, password }: { id: string; password: string }) =>
+      api.put<null>(`/users/${id}/password`, { password }),
+    onSuccess: () => {
+      message.success("密码已重置");
+      setResetTarget(null);
+    },
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: (id: string) => api.delete<null>(`/users/${id}`),
+    onSuccess: () => {
+      message.success("已删除");
+      refresh();
+    },
+  });
+
+  const statusMutation = useMutation({
+    mutationFn: (row: UserRow) =>
+      api.put<null>(`/users/${row.id}`, {
+        nickname: row.nickname,
+        roles: row.roles,
+        status: row.status === 1 ? 0 : 1,
+      }),
+    onSuccess: () => {
+      message.success("状态已更新");
+      refresh();
+    },
+  });
+
+  useEffect(() => {
+    if (modalOpen) {
+      form.resetFields();
+      if (editing) {
+        form.setFieldsValue({
+          username: editing.username,
+          nickname: editing.nickname,
+          roles: editing.roles,
+          status: editing.status,
+        });
+      } else {
+        form.setFieldsValue({ status: 1, roles: ["viewer"] });
+      }
+    }
+  }, [modalOpen, editing, form]);
+
+  const openCreate = () => {
+    setEditing(null);
+    setModalOpen(true);
+  };
+  const openEdit = (row: UserRow) => {
+    setEditing(row);
+    setModalOpen(true);
+  };
+
+  const columns: TableProps<UserRow>["columns"] = [
+    { title: "用户名", dataIndex: "username", key: "username" },
+    { title: "昵称", dataIndex: "nickname", key: "nickname" },
+    {
+      title: "角色",
+      dataIndex: "roles",
+      key: "roles",
+      render: (roles: RoleCode[]) => (
+        <Space size={4} wrap>
+          {roles.map((r) => (
+            <Tag key={r} color={ROLE_COLOR[r]}>
+              {roleName(r)}
+            </Tag>
+          ))}
+        </Space>
+      ),
+    },
+    {
+      title: "状态",
+      dataIndex: "status",
+      key: "status",
+      render: (_, row) => (
+        <Auth roles={["admin"]}>
+          <Switch
+            checked={row.status === 1}
+            checkedChildren="启用"
+            unCheckedChildren="停用"
+            loading={statusMutation.isPending && statusMutation.variables?.id === row.id}
+            onChange={() => statusMutation.mutate(row)}
+          />
+        </Auth>
+      ),
+    },
+    {
+      title: "创建时间",
+      dataIndex: "created_at",
+      key: "created_at",
+      render: (v: string) => dayjs(v).format("YYYY-MM-DD HH:mm:ss"),
+    },
+    {
+      title: "操作",
+      key: "actions",
+      render: (_, row) => (
+        <Auth roles={["admin"]}>
+          <Space size="small">
+            <Button type="link" size="small" onClick={() => openEdit(row)}>
+              编辑
+            </Button>
+            <Button type="link" size="small" onClick={() => setResetTarget(row)}>
+              重置密码
+            </Button>
+            <Popconfirm
+              title="删除用户"
+              description={`确定删除用户「${row.username}」吗？`}
+              okText="删除"
+              cancelText="取消"
+              onConfirm={() => deleteMutation.mutate(row.id)}
+            >
+              <Button type="link" size="small" danger>
+                删除
+              </Button>
+            </Popconfirm>
+          </Space>
+        </Auth>
+      ),
+    },
+  ];
+
+  return (
+    <div>
+      <Space style={{ marginBottom: 16 }} wrap>
+        <Input
+          placeholder="搜索用户名/昵称"
+          allowClear
+          style={{ width: 240 }}
+          value={keywordInput}
+          onChange={(e) => setKeywordInput(e.target.value)}
+          onPressEnter={() => {
+            setPage(1);
+            setKeyword(keywordInput.trim());
+          }}
+          suffix={
+            <SearchOutlined
+              style={{ cursor: "pointer" }}
+              onClick={() => {
+                setPage(1);
+                setKeyword(keywordInput.trim());
+              }}
+            />
+          }
+        />
+        <Auth roles={["admin"]}>
+          <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
+            新建用户
+          </Button>
+        </Auth>
+      </Space>
+      <Table<UserRow>
+        rowKey="id"
+        loading={listQuery.isPending}
+        columns={columns}
+        dataSource={listQuery.data?.list ?? []}
+        pagination={{
+          current: page,
+          pageSize: size,
+          total: listQuery.data?.total ?? 0,
+          showSizeChanger: true,
+          showTotal: (total) => `共 ${total} 条`,
+          onChange: (p, s) => {
+            setPage(p);
+            setSize(s);
+          },
+        }}
+      />
+
+      <Modal
+        title={editing ? `编辑用户：${editing.username}` : "新建用户"}
+        open={modalOpen}
+        onCancel={() => setModalOpen(false)}
+        onOk={() => form.submit()}
+        confirmLoading={saveMutation.isPending}
+        destroyOnHidden
+      >
+        <Form<UserFormValues> form={form} layout="vertical" onFinish={(v) => saveMutation.mutate(v)}>
+          <Form.Item
+            name="username"
+            label="用户名"
+            rules={
+              editing
+                ? []
+                : [
+                    { required: true, message: "请输入用户名" },
+                    {
+                      pattern: /^[a-zA-Z0-9_]{3,32}$/,
+                      message: "3–32 位，仅字母、数字、下划线",
+                    },
+                  ]
+            }
+            extra={editing ? "用户名创建后不可修改" : undefined}
+          >
+            <Input disabled={!!editing} placeholder="3–32 位字母/数字/下划线" />
+          </Form.Item>
+          {!editing && (
+            <Form.Item
+              name="password"
+              label="密码"
+              rules={[
+                { required: true, message: "请输入密码" },
+                { min: 6, max: 64, message: "6–64 位" },
+              ]}
+            >
+              <Input.Password placeholder="6–64 位" autoComplete="new-password" />
+            </Form.Item>
+          )}
+          <Form.Item
+            name="nickname"
+            label="昵称"
+            rules={[
+              { required: true, message: "请输入昵称" },
+              { min: 1, max: 32, message: "1–32 位" },
+            ]}
+          >
+            <Input placeholder="1–32 位" />
+          </Form.Item>
+          <Form.Item
+            name="roles"
+            label="角色"
+            rules={[{ required: true, message: "至少选择一个角色" }]}
+          >
+            <Select
+              mode="multiple"
+              placeholder="选择角色"
+              options={roleOptions}
+              loading={rolesQuery.isPending}
+            />
+          </Form.Item>
+          <Form.Item name="status" label="状态" rules={[{ required: true }]}>
+            <Select
+              options={[
+                { value: 1, label: "启用" },
+                { value: 0, label: "停用" },
+              ]}
+            />
+          </Form.Item>
+        </Form>
+      </Modal>
+
+      <Modal
+        title={resetTarget ? `重置密码：${resetTarget.username}` : "重置密码"}
+        open={!!resetTarget}
+        onCancel={() => setResetTarget(null)}
+        onOk={() => resetForm.submit()}
+        confirmLoading={resetMutation.isPending}
+        destroyOnHidden
+      >
+        <Form
+          form={resetForm}
+          layout="vertical"
+          onFinish={({ password }) =>
+            resetTarget && resetMutation.mutate({ id: resetTarget.id, password })
+          }
+        >
+          <Form.Item
+            name="password"
+            label="新密码"
+            rules={[
+              { required: true, message: "请输入新密码" },
+              { min: 6, max: 64, message: "6–64 位" },
+            ]}
+          >
+            <Input.Password placeholder="6–64 位" autoComplete="new-password" />
+          </Form.Item>
+        </Form>
+      </Modal>
+    </div>
+  );
+}

@@ -1,0 +1,105 @@
+# rtemp 技术选型
+
+> 2026-12-21 定稿。版本均为当日 crates.io / npm registry 最新稳定版。
+>
+> 文档索引：本文件（选型与环境）· [API.md](API.md)（接口契约）· [AUTH.md](AUTH.md)（role 级权限抽象设计）。
+
+## 工具链
+
+| 工具 | 版本 | 说明 |
+| --- | --- | --- |
+| rustup | 1.29.4 | 本次已更新 |
+| rustc / cargo | 1.100.1 (2026-11-25) | stable，本次已更新 |
+| Node.js | 26.15.1（Active LTS）| 本次由 22.17.0 经官方 pkg 升级（/usr/local/bin）；项目基线 >=22.22 |
+| npm | 11.21.3 | 随 Node 26 |
+| pnpm | 10.34.10 | `npm i -g pnpm@10`；Node 26 起 corepack 不再内置，旧断链 shim 已清理 |
+| Docker | 本机已装 | 提供 PostgreSQL 开发库 |
+
+## 前端运行环境（Node 版本依据）
+
+antd 6 本身几乎不设限（官方文档仅要求 Node v16+，`antd` 包无 engines 字段，`@ant-design/cli` 要求 >=20）。真正的下限来自配套工具链的 engines 声明（2026-12-21 查自 npm registry）：
+
+| 包 | engines.node | 说明 |
+| --- | --- | --- |
+| react-router 8.5.5 | >=22.22.0 | **最严约束，决定项目下限** |
+| vite 8.4.4 | ^20.19.0 \|\| >=22.12.0 | |
+| typescript 7.1.2 | >=16.20.0 | |
+| pnpm 10.34.10 | >=18.12 | |
+| antd 6.7.4 | 无 | 跟随 React 19 / Vite 8 |
+| react 19.3.1 / zustand 5.1 / react-query 5.108 | 无实质约束 | |
+
+Node.js 官方支持状态（2026-12，新发布节奏：每年 4 月一个大版本、10 月转 LTS）：
+
+| 版本线 | 最新 | 状态 |
+| --- | --- | --- |
+| 26 LTS (Lithium) | 26.15.1 | Active LTS，推荐 |
+| 24 LTS (Krypton) | 24.24.0 | Maintenance LTS，可作 CI 兜底 |
+| 22 LTS (Jod) | 22.24.0 | 维护末期，EOL 临近（2027-04） |
+| 20 LTS (Iron) | 20.20.2 | 已退出支持 |
+
+结论：
+
+- 项目 `engines.node = ">=22.22.0"`（react-router 8 硬约束），`.nvmrc` 固定 `26.15.1`，CI/镜像用 `node:26-alpine`。
+- 本机已按方案 ① 升级到 26.15.1（SHA256 校验通过）。附注：Node 26 的 pkg 不再内置 corepack，且升级会残留 /usr/local/bin 下指向已删除 corepack 的断链 shim（pnpm/pnpx/yarn/yarnpkg），需手动清理后以 `npm i -g pnpm` 安装。
+
+## 后端
+
+| 依赖 | 版本 | 用途 |
+| --- | --- | --- |
+| axum | 0.8.9 | HTTP 框架 |
+| tokio | 1.55.0 | 异步运行时 |
+| sqlx | 0.9.1 | PostgreSQL 驱动 + 迁移（runtime 查询，构建期不要求数据库在线） |
+| jsonwebtoken | 12.0.0 | JWT（HS256） |
+| argon2 | 0.6.0 | 密码哈希 |
+| axum-extra | 0.12.6 | `WithOptionalClaim` 等提取器辅助 |
+| validator | 0.21.0 | 入参校验 |
+| serde / serde_json | 1.0.230 | 序列化 |
+| tower-http | 0.7.1 | CORS、Trace、静态文件（生产托管前端产物） |
+| utoipa + swagger-ui | 6.0.0 | OpenAPI 文档 |
+| tracing / tracing-subscriber | 0.1.45 / 0.3.24 | 日志 |
+| dotenvy | 0.15.7 | 环境变量配置（RTP_ 前缀 + 默认值） |
+| mimalloc | 0.1.52 | 全局分配器 |
+| chrono / uuid | 最新 | 时间 / 主键 |
+
+约定：
+
+- 统一响应信封 `{ "code": 0, "msg": "ok", "data": ... }`，业务错误用非零 code + 对应 HTTP 状态码。
+- 分页响应 `data = { "list": [...], "total": n }`，入参 `page`（1 起）/ `size`。
+- SQL 采用运行时 `sqlx::query` + `Row` 映射，保证 clone 后 `cargo run` 即可跑；追求编译期校验可自行切换 `query!` + `sqlx prepare`。
+- 迁移用 `sqlx migrate`，文件在 `server/migrations/`，种子数据随迁移写入。
+
+## 前端
+
+| 依赖 | 版本 | 用途 |
+| --- | --- | --- |
+| react / react-dom | 19.3.1 | UI |
+| typescript | 7.1.2 | 原生编译器（tsgo） |
+| vite | 8.4.4 | 构建 |
+| antd | 6.7.4 | 组件库（表格/表单/权限） |
+| react-router | 8.5.5 | 路由 |
+| zustand | 5.1.0 | 客户端状态（token、用户信息、菜单） |
+| @tanstack/react-query | 5.108.9 | 服务端状态 |
+| axios | 1.22.0 | HTTP 客户端（拦截器统一拆信封、401 跳登录） |
+| dayjs | 1.11.23 | 时间处理（antd 官方搭配） |
+
+约定：
+
+- 权限模型：颗粒度为 role（见 AUTH.md），前端按 `UserMe.roles` 做路由守卫 + `<Auth roles={...}>` 按钮级控制；菜单由前端路由表声明、按角色过滤，不做后端动态菜单（模版保持轻）。
+- 开发期 Vite 代理 `/api -> http://localhost:8080`；生产构建产物 `web/dist` 由 axum `ServeDir` 托管，单二进制部署。
+
+## 结构
+
+```tree
+rtemp/
+├── server/          # Rust 单 crate（axum 服务）
+│   └── migrations/  # sqlx 迁移 + 种子数据
+├── web/             # React 前端（pnpm workspace）
+├── docker-compose.yml  # 开发用 PostgreSQL 18
+└── docs/               # TECH.md / API.md / AUTH.md
+```
+
+## 鉴权与 RBAC
+
+- 登录换 JWT（access token，默认 24h，模版不引入 refresh token）；claims 携带 `sub` + `roles`，鉴权全程无 DB。
+- 颗粒度为 role：角色是 Rust 代码级枚举（`super_admin / admin / viewer`，带 rank 层级），不落库、无动态权限表；设计见 [AUTH.md](AUTH.md)，接口约束见 [API.md](API.md)。
+- 数据库设计暂缓（本期只出契约不出 schema）；届时仅 `users` 等实体落库，角色字典仍由枚举生成。

@@ -1,0 +1,172 @@
+# rtemp API 契约
+
+> axum 0.8.9（当日最新稳定版）。权限颗粒度为 role，设计见 `docs/AUTH.md`；数据库设计暂缓，本文只约定资源与接口。
+
+## 通用约定
+
+### 响应信封
+
+所有接口（含错误）返回统一信封，HTTP 状态码与 code 段一致：
+
+```json
+{ "code": 0, "msg": "ok", "data": { } }
+```
+
+| code | HTTP | 含义 |
+| --- | --- | --- |
+| 0 | 200 | 成功 |
+| 40000 | 400 | 参数校验失败（msg 为首条中文错误描述） |
+| 40100 | 401 | 未认证：token 缺失 / 无效 / 过期 / 账号停用 |
+| 40300 | 403 | 角色权限不足 |
+| 40400 | 404 | 资源不存在 |
+| 40900 | 409 | 冲突（如用户名已存在） |
+| 50000 | 500 | 服务端内部错误（msg 固定"服务器开小差了"，细节只进日志） |
+
+错误示例（`data` 恒为 `null`）：
+
+```json
+{ "code": 40100, "msg": "登录已过期，请重新登录", "data": null }
+```
+
+### 认证
+
+- `Authorization: Bearer <jwt>`，HS256，有效期 24h。
+- claims 载荷：`sub`（用户 id）、`roles`（角色码数组）、`exp`、`iat`。角色直接编入 token：角色是代码级枚举、变更即重新登录生效，模版不做服务端会话表。
+- 过期与缺失均返回 40100，前端拦截器统一跳登录页。
+
+### 分页
+
+入参 query：`page`（1 起，默认 1）、`size`（默认 20，上限 100）、`keyword`（可选，模糊匹配用户名/昵称）。
+返回 `data = { "list": [...], "total": 42 }`。
+
+### 通用资源结构
+
+```ts
+// 角色码为 snake_case 字符串，取值域见 docs/AUTH.md 的 Role 枚举
+type RoleCode = "super_admin" | "admin" | "viewer";
+
+interface UserMe {
+  id: string;            // uuid
+  username: string;
+  nickname: string;
+  avatar: string | null;
+  roles: RoleCode[];
+  created_at: string;    // RFC3339
+}
+
+interface UserRow {      // 列表行，比 UserMe 多状态、少头像
+  id: string;
+  username: string;
+  nickname: string;
+  status: 0 | 1;         // 1 启用 0 停用
+  roles: RoleCode[];
+  created_at: string;
+  updated_at: string;
+}
+```
+
+### 校验规则
+
+| 字段 | 规则 |
+| --- | --- |
+| username | 3–32 位，`[a-zA-Z0-9_]`，创建后不可改 |
+| password | 6–64 位，任意可见字符 |
+| nickname | 1–32 位 |
+| roles | 非空，元素必须落在 RoleCode 取值域内 |
+| status | 0 或 1 |
+
+## 接口清单
+
+「要求」列为访问所需最低角色；`super_admin` 恒通过。角色实现细节（层级比较、路由挂载方式）见 `docs/AUTH.md`。
+
+### 公开接口
+
+#### GET /api/health
+
+存活探针。→ `data: { "status": "ok", "version": "0.1.0" }`
+
+#### POST /api/auth/login
+
+```json
+// 请求
+{ "username": "admin", "password": "admin123" }
+// data
+{ "token": "<jwt>", "expires_in": 86400, "user": UserMe }
+```
+
+- 用户名或密码错误 → 40000 `用户名或密码错误`（不区分二者，避免探测）。
+- 账号停用（status=0）→ 40300 `账号已停用`。
+
+### 登录态接口（任意角色）
+
+#### POST /api/auth/logout
+
+无状态 JWT，服务端仅记日志，客户端丢弃 token。→ `data: null`
+
+#### GET /api/auth/me
+
+当前用户信息，前端启动时调用以恢复会话。→ `data: UserMe`
+
+#### GET /api/roles
+
+角色字典（由 Rust `Role` 枚举生成，不落库），供用户表单的角色下拉。
+→ `data: [ { "code": "super_admin", "name": "超级管理员" }, { "code": "admin", "name": "管理员" }, { "code": "viewer", "name": "访客" } ]`
+
+#### GET /api/dashboard/summary
+
+仪表盘聚合数。→ `data: { "user_total": 8 }`（模版先给一项，按需扩展）
+
+### 用户管理（admin+）
+
+#### GET /api/users
+
+分页列表。非 `super_admin` 看不到 `super_admin` 账号（列表过滤 + 单资源 404）。
+→ `data: { "list": UserRow[], "total": n }`
+
+#### POST /api/users
+
+```json
+// 请求
+{ "username": "alice", "nickname": "小艾", "password": "secret123",
+  "roles": ["viewer"], "status": 1 }
+```
+
+→ `data: null`。约束：
+
+- 用户名重复 → 40900 `用户名已存在`。
+- 非 `super_admin` 不能创建含 `super_admin` 角色的账号 → 40300。
+
+#### PUT /api/users/{id}
+
+```json
+// 请求（不含 password，改密走独立接口）
+{ "nickname": "新昵称", "roles": ["admin"], "status": 1 }
+```
+
+→ `data: null`。约束：
+
+- 非 `super_admin` 不能修改 `super_admin` 账号 → 40300。
+- 不能授予自己角色集合之外的更高角色（授权者角色 ⊇ 被授予角色，`super_admin` 除外）。
+- 不能修改自己的角色（防自锁）。
+
+#### PUT /api/users/{id}/password
+
+```json
+{ "password": "newpass456" }
+```
+
+→ `data: null`。管理员重置他人密码；不能重置自己以外且角色不低于自己的账号（`super_admin` 除外）。
+
+#### DELETE /api/users/{id}
+
+→ `data: null`。约束：不能删除自己（40000 `不能删除当前账号`）；非 `super_admin` 不能删除 `super_admin`（40300）。
+
+## 前端行为约定
+
+- axios 拦截器：HTTP 401 或 code=40100 → 清 token、跳 `/login`；code≠0 且非 401 → message 弹 `msg` 并 reject。
+- 菜单与入口按 `UserMe.roles` 过滤；按钮级用 `<Auth roles={["admin"]}>`，`super_admin` 恒真。
+- 用户管理页对非 `super_admin` 隐藏角色下拉中的 `super_admin` 选项（与后端约束镜像，后端仍是最终裁判）。
+
+## 版本策略
+
+路径前缀 `/api` 不带版本号；破坏性变更时引入 `/api/v2` 并保留 v1 一个次版本周期。
