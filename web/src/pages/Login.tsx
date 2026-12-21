@@ -1,6 +1,7 @@
-import { Button, Card, Form, Input } from "antd";
+import { Button, Card, Form, Input, Typography } from "antd";
 import { useNavigate, useSearchParams } from "react-router";
 import { login } from "../store/auth";
+import ThemeToggle from "../components/ThemeToggle";
 
 interface LoginForm {
   username: string;
@@ -25,16 +26,22 @@ export default function Login() {
   };
 
   return (
-    <div
-      style={{
-        minHeight: "100vh",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        background: "#f0f2f5",
-      }}
-    >
-      <Card title="rtemp 后台管理" style={{ width: 360 }}>
+    <div className="login-bg">
+      <div style={{ position: "absolute", top: 20, right: 24 }}>
+        <ThemeToggle />
+      </div>
+
+      <Card className="login-card" style={{ width: 380 }} variant="borderless">
+        <div style={{ textAlign: "center", marginBottom: 28 }}>
+          <span className="app-logo-mark" style={{ width: 44, height: 44, fontSize: 22, borderRadius: 12 }}>
+            R
+          </span>
+          <Typography.Title level={3} style={{ margin: "12px 0 4px" }}>
+            rtemp 后台管理
+          </Typography.Title>
+          <Typography.Text type="secondary">Rust + React 后台管理模版</Typography.Text>
+        </div>
+
         <Form<LoginForm> form={form} onFinish={onFinish} layout="vertical" size="large">
           <Form.Item
             name="username"
@@ -50,13 +57,27 @@ export default function Login() {
           >
             <Input.Password placeholder="密码" autoComplete="current-password" />
           </Form.Item>
-          <Form.Item>
+          <Form.Item style={{ marginBottom: 12 }}>
             <Button type="primary" htmlType="submit" block>
               登录
             </Button>
           </Form.Item>
         </Form>
+
+        <Typography.Paragraph
+          type="secondary"
+          style={{ textAlign: "center", fontSize: 12, marginBottom: 0 }}
+        >
+          演示账号：admin / admin123 · viewer / viewer123
+        </Typography.Paragraph>
       </Card>
+
+      <Typography.Text
+        type="secondary"
+        style={{ position: "absolute", bottom: 20, fontSize: 12 }}
+      >
+        © 2026 rtemp · axum + antd
+      </Typography.Text>
     </div>
   );
 }

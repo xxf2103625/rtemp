@@ -107,6 +107,16 @@ interface UserRow {      // 列表行，比 UserMe 多状态、少头像
 
 当前用户信息，前端启动时调用以恢复会话。→ `data: UserMe`
 
+#### PUT /api/auth/password
+
+本人修改密码，用户 id 取自 token，任意登录态可用（低角色用户够不到 `/users/{id}/password` 的 admin 路由组，故独立成接口）。
+
+```json
+{ "password": "newpass456" }
+```
+
+→ `data: null`。成功后前端应清会话跳登录（JWT 无状态，旧 token 自然过期）。
+
 #### GET /api/roles
 
 角色字典（由 Rust `Role` 枚举生成，不落库），供用户表单的角色下拉。

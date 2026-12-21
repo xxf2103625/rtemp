@@ -1,0 +1,70 @@
+/* 全局样式：仅承载 antd token 覆盖不到的装饰层；
+   antd cssVar 开启后，主题色板以 --ant-* 变量暴露，随算法自动切换 */
+
+/* 页面底色必须落在 html/body 上：antd 的 --ant-* 变量作用域在组件包裹层，
+   body 取不到；不设则暗色主题下 body 默认白底 + 8px 外边距会露出一圈白边 */
+html,
+body {
+  margin: 0;
+  background: #f5f7fb;
+}
+
+html[data-theme="dark"],
+html[data-theme="dark"] body {
+  background: #141414;
+}
+
+.app-logo-mark {
+  display: inline-flex;
+  width: 28px;
+  height: 28px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  color: #fff;
+  font-size: 15px;
+  font-weight: 700;
+  background: linear-gradient(135deg, #2563eb, #7c3aed);
+}
+
+.login-bg {
+  position: relative;
+  display: flex;
+  min-height: 100vh;
+  align-items: center;
+  justify-content: center;
+  background:
+    radial-gradient(1100px 560px at 15% 10%, rgba(37, 99, 235, 0.14), transparent 60%),
+    radial-gradient(900px 480px at 85% 90%, rgba(124, 58, 237, 0.12), transparent 60%),
+    var(--ant-color-bg-layout, #f5f7fb);
+}
+
+.login-card {
+  box-shadow: 0 24px 64px rgba(15, 23, 42, 0.16);
+}
+
+[data-theme="dark"] .login-bg {
+  background:
+    radial-gradient(1100px 560px at 15% 10%, rgba(37, 99, 235, 0.24), transparent 60%),
+    radial-gradient(900px 480px at 85% 90%, rgba(124, 58, 237, 0.2), transparent 60%),
+    var(--ant-color-bg-layout, #0f1420);
+}
+
+[data-theme="dark"] .login-card {
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+}
+
+.stat-icon {
+  display: flex;
+  width: 48px;
+  height: 48px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 12px;
+  color: #fff;
+  font-size: 22px;
+}
+
+.stat-icon-blue {
+  background: linear-gradient(135deg, #2563eb, #60a5fa);
+}

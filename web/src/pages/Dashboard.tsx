@@ -1,12 +1,34 @@
-import { Card, Statistic, Alert } from "antd";
+import { Button, Card, Col, Row, Space, Statistic, Tag, Alert, Typography } from "antd";
+import { TeamOutlined, UserAddOutlined } from "@ant-design/icons";
 import { useQuery } from "@tanstack/react-query";
+import { useNavigate } from "react-router";
+import dayjs from "dayjs";
 import { api } from "../api/http";
-import type { DashboardSummary } from "../api/types";
+import type { DashboardSummary, RoleItem } from "../api/types";
+import { allows } from "../auth/role";
+import { useAuth } from "../store/auth";
+
+function greeting(): string {
+  const h = dayjs().hour();
+  if (h < 6) return "夜深了";
+  if (h < 12) return "早上好";
+  if (h < 18) return "下午好";
+  return "晚上好";
+}
 
 export default function Dashboard() {
+  const navigate = useNavigate();
+  const user = useAuth((s) => s.user);
+  const canAdmin = allows(user?.roles ?? [], "admin");
+
   const { data, isPending, isError, error } = useQuery({
     queryKey: ["dashboard", "summary"],
     queryFn: () => api.get<DashboardSummary>("/dashboard/summary"),
+  });
+
+  const { data: roleDict } = useQuery({
+    queryKey: ["roles"],
+    queryFn: () => api.get<RoleItem[]>("/roles"),
   });
 
   if (isError) {
@@ -14,8 +36,49 @@ export default function Dashboard() {
   }
 
   return (
-    <Card loading={isPending} title="数据概览">
-      <Statistic title="用户总数" value={data?.user_total ?? 0} />
-    </Card>
+    <Space direction="vertical" size={16} style={{ width: "100%" }}>
+      <Card variant="borderless">
+        <Typography.Title level={4} style={{ margin: 0 }}>
+          {greeting()}，{user?.nickname || user?.username}
+        </Typography.Title>
+        <Space style={{ marginTop: 8 }} size={8}>
+          <Typography.Text type="secondary">
+            {dayjs().format("YYYY年M月D日 dddd")}
+          </Typography.Text>
+          {(user?.roles ?? []).map((r) => (
+            <Tag key={r} color={r === "super_admin" ? "red" : r === "admin" ? "blue" : "default"}>
+              {roleDict?.find((d) => d.code === r)?.name ?? r}
+            </Tag>
+          ))}
+        </Space>
+      </Card>
+
+      <Row gutter={16}>
+        <Col xs={24} md={8}>
+          <Card variant="borderless" loading={isPending}>
+            <Statistic
+              title="用户总数"
+              value={data?.user_total ?? 0}
+              prefix={
+                <span className="stat-icon stat-icon-blue" style={{ marginRight: 12, verticalAlign: "middle" }}>
+                  <TeamOutlined />
+                </span>
+              }
+            />
+          </Card>
+        </Col>
+        <Col xs={24} md={16}>
+          <Card title="快速入口" variant="borderless">
+            {canAdmin ? (
+              <Button icon={<UserAddOutlined />} onClick={() => navigate("/system/users")}>
+                用户管理
+              </Button>
+            ) : (
+              <Typography.Text type="secondary">当前角色为只读访客</Typography.Text>
+            )}
+          </Card>
+        </Col>
+      </Row>
+    </Space>
   );
 }

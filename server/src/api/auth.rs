@@ -90,3 +90,24 @@ pub async fn me(
         .ok_or_else(|| AppError::Unauthorized(TOKEN_EXPIRED.to_string()))?;
     ok(UserMe::from(&rec))
 }
+
+#[derive(Debug, Deserialize, Validate)]
+pub struct ChangePasswordIn {
+    #[validate(length(min = 6, max = 64, message = "密码需 6-64 位"))]
+    pub password: String,
+}
+
+/// 本人改密（PUT /api/auth/password）：id 取自 token，任意登录态可用。
+/// 不能挂进 /users 的 admin 路由组，否则低角色用户进不来（冒烟实测的坑）。
+pub async fn change_password(
+    State(state): State<AppState>,
+    Extension(user): Extension<AuthUser>,
+    Json(body): Json<ChangePasswordIn>,
+) -> AppResult<Json<serde_json::Value>> {
+    body.validate()?;
+    state.users.update(user.id, |rec| {
+        rec.password_hash = crate::repo::hash_password(&body.password);
+    });
+    tracing::info!(id = %user.id, username = %user.username, "password changed by self");
+    ok_empty()
+}

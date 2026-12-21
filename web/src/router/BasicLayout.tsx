@@ -1,13 +1,18 @@
-import { Dropdown, Layout, Menu, type MenuProps } from "antd";
+import { Dropdown, Layout, Menu, Space, type MenuProps } from "antd";
+import { useState } from "react";
 import {
   DashboardOutlined,
+  LockOutlined,
   LogoutOutlined,
   SettingOutlined,
   UserOutlined,
 } from "@ant-design/icons";
 import { Outlet, useLocation, useNavigate } from "react-router";
 import { allows } from "../auth/role";
+import ChangePasswordModal from "../components/ChangePasswordModal";
+import ThemeToggle from "../components/ThemeToggle";
 import { logout, useAuth } from "../store/auth";
+import { useTheme } from "../store/theme";
 
 const { Header, Sider, Content } = Layout;
 
@@ -15,6 +20,9 @@ export default function BasicLayout() {
   const user = useAuth((s) => s.user);
   const navigate = useNavigate();
   const location = useLocation();
+  const mode = useTheme((s) => s.mode);
+  const siderTheme = mode === "dark" ? "dark" : "light";
+  const [pwdOpen, setPwdOpen] = useState(false);
 
   const roles = user?.roles ?? [];
   const canAdmin = allows(roles, "admin");
@@ -34,6 +42,7 @@ export default function BasicLayout() {
   ];
 
   const userMenu: MenuProps["items"] = [
+    { key: "password", icon: <LockOutlined />, label: "修改密码" },
     { key: "logout", icon: <LogoutOutlined />, label: "退出登录" },
   ];
 
@@ -44,22 +53,24 @@ export default function BasicLayout() {
 
   return (
     <Layout style={{ minHeight: "100vh" }}>
-      <Sider theme="dark" breakpoint={undefined} collapsible>
+      <Sider theme={siderTheme} breakpoint={undefined} collapsible>
         <div
           style={{
-            height: 48,
-            margin: 8,
+            height: 56,
+            margin: "4px 8px",
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
-            color: "#fff",
+            gap: 10,
             fontWeight: 600,
+            fontSize: 16,
           }}
         >
+          <span className="app-logo-mark">R</span>
           rtemp 后台
         </div>
         <Menu
-          theme="dark"
+          theme={siderTheme}
           mode="inline"
           items={items}
           selectedKeys={[location.pathname]}
@@ -70,24 +81,39 @@ export default function BasicLayout() {
       <Layout>
         <Header
           style={{
-            background: "#fff",
+            background: "transparent",
             padding: "0 24px",
             display: "flex",
             justifyContent: "flex-end",
             alignItems: "center",
+            position: "sticky",
+            top: 0,
+            zIndex: 10,
           }}
         >
-          <Dropdown menu={{ items: userMenu, onClick: ({ key }) => { if (key === "logout") void handleLogout(); } }}>
-            <span style={{ cursor: "pointer" }}>
-              <UserOutlined style={{ marginRight: 8 }} />
-              {user?.nickname || user?.username}
-            </span>
-          </Dropdown>
+          <Space size={4}>
+            <ThemeToggle />
+            <Dropdown
+              menu={{
+                items: userMenu,
+                onClick: ({ key }) => {
+                  if (key === "logout") void handleLogout();
+                  if (key === "password") setPwdOpen(true);
+                },
+              }}
+            >
+              <span style={{ cursor: "pointer" }}>
+                <UserOutlined style={{ marginRight: 8 }} />
+                {user?.nickname || user?.username}
+              </span>
+            </Dropdown>
+          </Space>
         </Header>
-        <Content style={{ margin: 16 }}>
+        <Content style={{ margin: 24 }}>
           <Outlet />
         </Content>
       </Layout>
+      <ChangePasswordModal open={pwdOpen} onClose={() => setPwdOpen(false)} />
     </Layout>
   );
 }

@@ -20,6 +20,10 @@ pub fn router(state: AppState) -> Router {
     let plain_authed = Router::new()
         .route("/auth/logout", post(auth::logout))
         .route("/auth/me", get(auth::me))
+        .route(
+            "/auth/password",
+            axum::routing::put(auth::change_password),
+        )
         .route("/roles", get(meta::roles))
         .route("/dashboard/summary", get(meta::summary))
         .route_layer(auth_layer.clone());
