@@ -1,11 +1,14 @@
 import { useState } from "react";
-import { Button, Space, Table, Tag, type TableProps } from "antd";
+import { Button, Space, Tag, type TableProps } from "antd";
 import { ReloadOutlined } from "@ant-design/icons";
 import { useQuery } from "@tanstack/react-query";
 import dayjs from "dayjs";
 import { api } from "../../api/http";
 import type { AuditEntry, PageData } from "../../api/types";
 import { usePolicy } from "../../api/biz";
+// 审计流水不挂 batchActions：只读流水没有可批量执行的动作，
+// 用同一张表组件但不启用批量（组件退化成普通 Table）
+import BatchTable from "../../components/BatchTable";
 
 // 方法/状态用颜色区分，扫读审计流水更快
 const METHOD_COLOR: Record<string, string> = {
@@ -90,7 +93,7 @@ export default function AuditLog() {
           仅记录显式开启审计的接口（业务配置变更 / 删除用户 / 改密）
         </span>
       </Space>
-      <Table<AuditEntry>
+      <BatchTable<AuditEntry>
         rowKey="id"
         loading={listQuery.isPending}
         columns={columns}

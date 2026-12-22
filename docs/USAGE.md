@@ -72,7 +72,7 @@ rtemp/
 │   ├── api/               # types.ts 契约类型、http.ts axios 信封拦截、biz.ts 策略/品牌消费
 │   ├── auth/role.ts       # RoleCode / ROLE_RANK / allows ——后端枚举的前端镜像
 │   ├── store/             # auth.ts（token+user，persist）、theme.ts（明暗，persist）
-│   ├── components/        # Auth（按钮级权限）、ThemeToggle、ChangePasswordModal
+│   ├── components/        # Auth（按钮级权限）、BatchTable（批量能力可选）、ThemeToggle、ChangePasswordModal
 │   ├── router/            # index 路由表、RequireAuth 守卫、BasicLayout 布局
 │   └── pages/             # Login / Dashboard / system/{Users,BizConfig} / NotFound
 └── docs/                  # TECH / API / AUTH / USAGE
@@ -165,6 +165,14 @@ rtemp/
 
 审计是 **opt-in**，不是全局拦截——默认只有三个示例接口被审计：业务配置变更、删除用户、本人改密。要给别的接口加审计见 §5「加审计」。操作人存了用户名快照，删号后日志仍可读。
 
+### 批量操作（表格可选能力）
+
+`components/BatchTable.tsx` 是 antd `Table` 的薄封装，批量是**页面显式开启**的能力：传 `batchActions` 才多出勾选列与「已选 N 项 + 动作按钮」工具条，不传就是普通表格（审计日志页即不启用）。
+
+- 动作自带门槛：`enabled(rows)` 返回 false 就地禁用（如选中含当前账号时"批量删除"禁用，与后端"不能删除当前账号"同口径）；`confirm(rows)` 给出则点击先弹确认。
+- 勾选只在当前页有效，数据一换（翻页、换搜索词）自动清空，避免看不见的行被顺手批量掉；动作成功后清空勾选，失败保留以便重试。
+- 用户页的批量启用/停用/删除**逐条复用既有单条接口**（`Promise.allSettled` 汇总失败数并提示），权限判定、审计、业务校验全部原样生效，模板里不必多出第二套批量端点。
+
 ### 明暗主题
 
 右上角灯泡按钮切换，选择持久化（key `rtemp-theme`），登录页也可切换。
@@ -176,7 +184,8 @@ rtemp/
 1. `pages/` 下新建组件（默认导出）；
 2. `router/index.tsx` 的布局子路由注册 path——布局子路由统一走 `lazy(() => import(...))` 做路由级分包（首屏不下发该页的 antd 组件），Suspense 兜底已在 `BasicLayout` 的 `<Outlet />` 上；`/login` 与 `*` 保持静态导入（首屏/兜底不该多一次往返）。
 3. `router/BasicLayout.tsx` 的 `items` 加菜单项，需要角色门槛的用 `allows(roles, "admin")` 控制显隐；
-4. 按钮级权限包 `<Auth roles={["admin"]}>`。
+4. 按钮级权限包 `<Auth roles={["admin"]}>`；
+5. 表格默认直接用 antd `Table`；要批量启停/删除就把组件换成 `BatchTable` 并传 `batchActions`（见 §4「批量操作」），不传就没有勾选列。
 
 ### 加接口（后端）
 

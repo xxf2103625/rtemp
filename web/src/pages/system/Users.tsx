@@ -10,7 +10,6 @@ import {
   Select,
   Space,
   Switch,
-  Table,
   Tag,
   type TableProps,
 } from "antd";
@@ -22,6 +21,7 @@ import { api } from "../../api/http";
 import type { PageData, RoleCode, RoleItem, UserRow } from "../../api/types";
 import { allows } from "../../auth/role";
 import Auth from "../../components/Auth";
+import BatchTable, { type BatchAction } from "../../components/BatchTable";
 import { useAuth } from "../../store/auth";
 
 interface UserFormValues {
@@ -128,6 +128,67 @@ export default function Users() {
       refresh();
     },
   });
+
+  /**
+   * 批量执行：逐条走既有单条接口（权限判定、审计、"不能删除当前账号"这些规则
+   * 全部原样生效，不必再加一套批量端点），汇总失败数。
+   */
+  const bulk = async (rows: UserRow[], one: (row: UserRow) => Promise<unknown>, what: string) => {
+    const results = await Promise.allSettled(rows.map(one));
+    const failed = results.filter((r) => r.status === "rejected").length;
+    if (failed) {
+      message.warning(`${what}成功 ${rows.length - failed} 个，失败 ${failed} 个`);
+    } else {
+      message.success(`已${what} ${rows.length} 个用户`);
+    }
+    refresh();
+    if (failed) throw new Error("partial failure"); // 让 BatchTable 保留勾选
+  };
+
+  // 批量能力是显式挂上来的：不传 batchActions 就没有勾选列（见 components/BatchTable）
+  const batchActions: BatchAction<UserRow>[] = [
+    {
+      key: "enable",
+      label: "批量启用",
+      enabled: (rows) => rows.some((r) => r.status !== 1),
+      run: (rows) =>
+        bulk(
+          rows,
+          (r) =>
+            api.put<null>(`/users/${r.id}`, {
+              nickname: r.nickname,
+              roles: r.roles,
+              status: 1,
+            }),
+          "启用",
+        ),
+    },
+    {
+      key: "disable",
+      label: "批量停用",
+      enabled: (rows) => rows.some((r) => r.status === 1),
+      run: (rows) =>
+        bulk(
+          rows,
+          (r) =>
+            api.put<null>(`/users/${r.id}`, {
+              nickname: r.nickname,
+              roles: r.roles,
+              status: 0,
+            }),
+          "停用",
+        ),
+    },
+    {
+      key: "delete",
+      label: "批量删除",
+      danger: true,
+      confirm: (rows) => `删除选中的 ${rows.length} 个用户？不可恢复`,
+      // 后端拒绝删除当前账号，这里就地禁用而不是让它失败一条
+      enabled: (rows) => !rows.some((r) => r.id === me?.id),
+      run: (rows) => bulk(rows, (r) => api.delete<null>(`/users/${r.id}`), "删除"),
+    },
+  ];
 
   const statusMutation = useMutation({
     mutationFn: (row: UserRow) =>
@@ -271,8 +332,9 @@ export default function Users() {
           </Button>
         </Auth>
       </Space>
-      <Table<UserRow>
+      <BatchTable<UserRow>
         rowKey="id"
+        batchActions={batchActions}
         loading={listQuery.isPending}
         columns={columns}
         dataSource={listQuery.data?.list ?? []}

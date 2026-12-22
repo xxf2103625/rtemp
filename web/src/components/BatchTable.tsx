@@ -1,0 +1,121 @@
+import { useEffect, useState, type Key } from "react";
+import { Button, Popconfirm, Space, Table, Typography, type TableProps } from "antd";
+
+/** 一个批量动作。只有页面显式传进 `batchActions` 时它才存在 */
+export interface BatchAction<T> {
+  key: string;
+  label: string;
+  danger?: boolean;
+  /** 给出则点击后先弹确认（文案可依赖当前选中行，例如带上条数） */
+  confirm?: (rows: T[]) => string;
+  /** 当前选中集能否执行该动作（默认：有选中就行）。false 时按钮禁用 */
+  enabled?: (rows: T[]) => boolean;
+  /**
+   * 执行动作。内部自己决定并发与提示（失败条数等）；reject 视为失败，
+   * 组件不会清空勾选，方便就地重试。
+   */
+  run: (rows: T[]) => Promise<void>;
+}
+
+export interface BatchTableProps<T> extends TableProps<T> {
+  /**
+   * 传了就开启批量能力（多一列勾选 + 顶部动作条）；不传就是普通 `<Table>`，
+   * 行为与不包这层完全一致——批量是页面的可选功能，不是全局默认。
+   */
+  batchActions?: BatchAction<T>[];
+}
+
+/**
+ * antd Table 的薄封装，只多一件事：把"批量选择 + 批量动作"做成可选能力。
+ *
+ * 勾选只在当前页有效：数据一换（翻页、换搜索词）就清空，避免看不见的行被顺手批量掉。
+ * 行主键取自 `rowKey`（字符串或函数），与 antd 同一套约定。
+ */
+export default function BatchTable<T extends object>({
+  batchActions,
+  ...table
+}: BatchTableProps<T>) {
+  const [keys, setKeys] = useState<Key[]>([]);
+  const [busy, setBusy] = useState<string | null>(null);
+  const data = (table.dataSource ?? []) as T[];
+
+  const keyOf = (row: T): Key => {
+    const rk = table.rowKey;
+    if (typeof rk === "function") return (rk as (r: T) => Key)(row);
+    if (typeof rk === "string") return (row as Record<string, Key>)[rk];
+    return "";
+  };
+
+  // 依赖"本页主键序列"而不是 dataSource 引用：后者每次渲染都是新数组，
+  // 直接依赖它会把刚勾上的 selection 立刻清掉
+  const pageKeys = data.map((r) => String(keyOf(r))).join("|");
+  useEffect(() => {
+    setKeys([]);
+  }, [pageKeys]);
+
+  const selected = data.filter((r) => keys.includes(keyOf(r)));
+
+  if (!batchActions?.length) return <Table<T> {...table} />;
+
+  const exec = async (action: BatchAction<T>) => {
+    setBusy(action.key);
+    try {
+      await action.run(selected);
+      setKeys([]);
+    } catch {
+      // 失败原因由 run 内部提示过（走的是统一 http 拦截器），这里只保留勾选
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <>
+      <Space wrap align="center" style={{ marginBottom: 12 }}>
+        <Typography.Text type={selected.length ? undefined : "secondary"}>
+          {selected.length ? `已选 ${selected.length} 项` : "勾选行后可批量操作"}
+        </Typography.Text>
+        {batchActions.map((action) => {
+          const usable = selected.length > 0 && (action.enabled?.(selected) ?? true);
+          const button = (
+            <Button
+              size="small"
+              danger={action.danger}
+              disabled={!usable || (busy !== null && busy !== action.key)}
+              loading={busy === action.key}
+              onClick={action.confirm ? undefined : () => void exec(action)}
+            >
+              {action.label}
+            </Button>
+          );
+          return action.confirm ? (
+            <Popconfirm
+              key={action.key}
+              title={action.confirm(selected)}
+              onConfirm={() => void exec(action)}
+              okText="确认"
+              cancelText="取消"
+            >
+              {button}
+            </Popconfirm>
+          ) : (
+            <span key={action.key}>{button}</span>
+          );
+        })}
+        {selected.length > 0 && (
+          <Button size="small" type="link" onClick={() => setKeys([])}>
+            清空
+          </Button>
+        )}
+      </Space>
+      <Table<T>
+        {...table}
+        rowSelection={{
+          selectedRowKeys: keys,
+          onChange: (next) => setKeys(next),
+          ...table.rowSelection,
+        }}
+      />
+    </>
+  );
+}
