@@ -26,6 +26,22 @@ export interface BatchTableProps<T> extends TableProps<T> {
 }
 
 /**
+ * 动作当前能不能执行：有勾选 + 页面给的 `enabled` 谓词放行。
+ * 抽成函数只为可测；组件里只做渲染与状态。
+ */
+export function isActionUsable<T>(action: Pick<BatchAction<T>, "enabled">, selected: T[]): boolean {
+  return selected.length > 0 && (action.enabled?.(selected) ?? true);
+}
+
+/**
+ * 本页主键序列，作为"数据换了"的信号：`dataSource` 每次渲染都是新数组，
+ * 直接依赖引用会把刚勾上的 selection 立刻清掉；比主键序列才稳定。
+ */
+export function pageSignature<T>(rows: T[], keyOf: (row: T) => Key): string {
+  return rows.map((r) => String(keyOf(r))).join("|");
+}
+
+/**
  * antd Table 的薄封装，只多一件事：把"批量选择 + 批量动作"做成可选能力。
  *
  * 勾选只在当前页有效：数据一换（翻页、换搜索词）就清空，避免看不见的行被顺手批量掉。
@@ -48,7 +64,7 @@ export default function BatchTable<T extends object>({
 
   // 依赖"本页主键序列"而不是 dataSource 引用：后者每次渲染都是新数组，
   // 直接依赖它会把刚勾上的 selection 立刻清掉
-  const pageKeys = data.map((r) => String(keyOf(r))).join("|");
+  const pageKeys = pageSignature(data, keyOf);
   useEffect(() => {
     setKeys([]);
   }, [pageKeys]);
@@ -76,7 +92,7 @@ export default function BatchTable<T extends object>({
           {selected.length ? `已选 ${selected.length} 项` : "勾选行后可批量操作"}
         </Typography.Text>
         {batchActions.map((action) => {
-          const usable = selected.length > 0 && (action.enabled?.(selected) ?? true);
+          const usable = isActionUsable(action, selected);
           const button = (
             <Button
               size="small"
