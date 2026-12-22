@@ -3,6 +3,7 @@ import RequireAuth from "./RequireAuth";
 import BasicLayout from "./BasicLayout";
 import Login from "../pages/Login";
 import Dashboard from "../pages/Dashboard";
+import Profile from "../pages/Profile";
 import Users from "../pages/system/Users";
 import BizConfig from "../pages/system/BizConfig";
 import NotFound from "../pages/NotFound";
@@ -22,6 +23,7 @@ export const router = createBrowserRouter([
     children: [
       { index: true, element: <Navigate to="/dashboard" replace /> },
       { path: "dashboard", element: <Dashboard /> },
+      { path: "profile", element: <Profile /> },
       { path: "system/users", element: <Users /> },
       { path: "system/biz-config", element: <BizConfig /> },
     ],

@@ -35,6 +35,7 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/me", get(auth::me))
         .route("/auth/policy", get(auth::policy))
         .route("/auth/password", axum::routing::put(auth::change_password))
+        .route("/auth/profile", axum::routing::put(auth::update_profile))
         .route("/roles", get(meta::roles))
         .route("/dashboard/summary", get(meta::summary))
         .route_layer(auth_layer.clone());
@@ -474,5 +475,37 @@ mod http_tests {
                 .unwrap()
                 .is_some()
         );
+    }
+
+    /// 个人中心自助改资料：越界头像 40000；成功返回最新 UserMe；角色不被自助改动
+    #[tokio::test]
+    async fn self_profile_update() {
+        let (app, state) = app().await;
+        let t = token_for(&state, "viewer").await;
+        let put = |body: &'static str| {
+            Request::builder()
+                .method("PUT")
+                .uri("/api/auth/profile")
+                .header("authorization", format!("Bearer {t}"))
+                .header("content-type", "application/json")
+                .body(Body::from(body))
+                .unwrap()
+        };
+        // 非内置集路径（且非同源）→ 拒绝
+        let (status, json) = body_json(&app, put(r#"{"nickname":"改名","avatar":"/etc/passwd"}"#)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(json["msg"], "头像不在可选范围内");
+
+        // 合法：昵称 + 内置头像 → 返回最新 UserMe
+        let (status, json) = body_json(&app, put(r#"{"nickname":"改名","avatar":"/avatars/a03.jpg"}"#)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(json["data"]["nickname"], "改名");
+        assert_eq!(json["data"]["avatar"], "/avatars/a03.jpg");
+
+        // 落库；角色/状态不被自助接口改动
+        let rec = state.users.find_by_username("viewer").await.unwrap().unwrap();
+        assert_eq!(rec.nickname, "改名");
+        assert_eq!(rec.avatar.as_deref(), Some("/avatars/a03.jpg"));
+        assert_eq!(rec.roles, vec![Role::Viewer]);
     }
 }

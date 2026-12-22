@@ -129,8 +129,8 @@ pub async fn me(
     ok(UserMe::from(&rec))
 }
 
-/// GET /api/auth/policy（任意登录态）：登录后可见的业务策略镜像——
-/// 密码规则、分页默认值。前端表单据此渲染，不再硬编码（docs/API.md）。
+/// GET /api/auth/policy（任意登录态）：登录后可见的可编辑项——
+/// 密码规则、分页默认值、可选头像集（个人中心选择器据此渲染，不再前端硬编码）。
 pub async fn policy(State(state): State<AppState>) -> AppResult<Resp<serde_json::Value>> {
     let biz = state.biz.read();
     ok(serde_json::json!({
@@ -139,7 +139,46 @@ pub async fn policy(State(state): State<AppState>) -> AppResult<Resp<serde_json:
             "default_size": biz.pagination.default_size,
             "max_size": biz.pagination.max_size,
         },
+        "avatars": crate::repo::AVATARS,
     }))
+}
+
+#[derive(Debug, Deserialize, Validate)]
+pub struct UpdateProfileIn {
+    #[validate(length(min = 1, max = 32, message = "昵称需 1-32 位"))]
+    pub nickname: String,
+    /// 头像：无上传，只能取内置头像集内的同源路径，或 null 清除
+    pub avatar: Option<String>,
+}
+
+/// 本人自助改资料（PUT /api/auth/profile）：昵称 + 头像，不碰角色/状态。
+/// 返回最新 UserMe，前端直接刷新会话，省一次 /auth/me。
+pub async fn update_profile(
+    State(state): State<AppState>,
+    Extension(user): Extension<AuthUser>,
+    Json(body): Json<UpdateProfileIn>,
+) -> AppResult<Resp<serde_json::Value>> {
+    body.validate()?;
+    // 无上传：头像只接受内置集内路径（或 null），杜绝任意字符串注入 <img src>
+    if let Some(a) = &body.avatar
+        && !crate::repo::AVATARS.contains(&a.as_str())
+    {
+        return Err(AppError::BadRequest("头像不在可选范围内".to_string()));
+    }
+    if !state
+        .users
+        .update_self_profile(user.id, &body.nickname, body.avatar.as_deref())
+        .await?
+    {
+        return Err(AppError::Unauthorized(TOKEN_EXPIRED.to_string()));
+    }
+    tracing::info!(id = %user.id, username = %user.username, "profile updated by self");
+    let rec = state
+        .users
+        .find_by_id(user.id)
+        .await?
+        .ok_or_else(|| AppError::Unauthorized(TOKEN_EXPIRED.to_string()))?;
+    ok(UserMe::from(&rec))
 }
 
 #[derive(Debug, Deserialize, Validate)]

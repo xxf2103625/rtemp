@@ -1,0 +1,109 @@
+import { useEffect, useState } from "react";
+import { App, Avatar, Button, Card, Form, Input, Space, Tag } from "antd";
+import { UserOutlined } from "@ant-design/icons";
+import { useQuery } from "@tanstack/react-query";
+import { usePolicy } from "../api/biz";
+import { api } from "../api/http";
+import type { RoleItem, UserMe } from "../api/types";
+import { useAuth } from "../store/auth";
+
+interface ProfileForm {
+  nickname: string;
+}
+
+/** 个人中心：本人自助改昵称与头像（不碰角色/状态，见 docs/API.md PUT /auth/profile） */
+export default function Profile() {
+  const { message } = App.useApp();
+  const user = useAuth((s) => s.user);
+  const setUser = useAuth((s) => s.setUser);
+  const { data: policy } = usePolicy();
+  const avatars = policy?.avatars ?? [];
+  const { data: roles } = useQuery({
+    queryKey: ["roles"],
+    queryFn: () => api.get<RoleItem[]>("/roles"),
+    staleTime: Infinity,
+  });
+
+  const [form] = Form.useForm<ProfileForm>();
+  const [avatar, setAvatar] = useState<string | null>(user?.avatar ?? null);
+  const [saving, setSaving] = useState(false);
+
+  // 会话用户变化（如首次进入）时回填
+  useEffect(() => {
+    if (user) {
+      form.setFieldsValue({ nickname: user.nickname });
+      setAvatar(user.avatar);
+    }
+  }, [user, form]);
+
+  const onFinish = async ({ nickname }: ProfileForm) => {
+    setSaving(true);
+    try {
+      // 后端返回最新 UserMe，直接刷新会话，header 即时更新
+      const updated = await api.put<UserMe>("/auth/profile", { nickname, avatar });
+      setUser(updated);
+      message.success("已保存");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Card title="个人中心" style={{ maxWidth: 680 }}>
+      <Form form={form} layout="vertical" onFinish={onFinish}>
+        <Form.Item label="当前头像">
+          <Avatar size={64} src={avatar} icon={<UserOutlined />} />
+        </Form.Item>
+        <Form.Item label="选择头像" extra="无上传，从内置头像集选择">
+          <Space wrap size={12}>
+            {avatars.map((a) => {
+              const selected = avatar === a;
+              return (
+                <div
+                  key={a}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => setAvatar(a)}
+                  onKeyDown={(e) => e.key === "Enter" && setAvatar(a)}
+                  style={{
+                    cursor: "pointer",
+                    borderRadius: "50%",
+                    padding: 2,
+                    boxShadow: selected ? "0 0 0 2px #1677ff" : "0 0 0 1px rgba(0,0,0,0.1)",
+                  }}
+                >
+                  <Avatar src={a} size={48} />
+                </div>
+              );
+            })}
+          </Space>
+        </Form.Item>
+        <Form.Item label="用户名" extra="创建后不可修改">
+          <Input value={user?.username} disabled style={{ maxWidth: 240 }} />
+        </Form.Item>
+        <Form.Item label="角色">
+          <Space size={4} wrap>
+            {user?.roles.map((r) => (
+              <Tag key={r}>{roles?.find((x) => x.code === r)?.name ?? r}</Tag>
+            ))}
+          </Space>
+        </Form.Item>
+        <Form.Item
+          name="nickname"
+          label="昵称"
+          rules={[
+            { required: true, message: "请输入昵称" },
+            { max: 32, message: "至多 32 位" },
+          ]}
+        >
+          <Input placeholder="1-32 位" style={{ maxWidth: 240 }} />
+        </Form.Item>
+        <Form.Item>
+          <Button type="primary" htmlType="submit" loading={saving}>
+            保存
+          </Button>
+        </Form.Item>
+      </Form>
+    </Card>
+  );
+}

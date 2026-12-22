@@ -136,6 +136,24 @@ impl UserRepo for MemUserStore {
         }
     }
 
+    async fn update_self_profile(
+        &self,
+        id: Uuid,
+        nickname: &str,
+        avatar: Option<&str>,
+    ) -> AppResult<bool> {
+        let mut inner = self.inner.write().unwrap();
+        match inner.by_id.get_mut(&id) {
+            Some(rec) => {
+                rec.nickname = nickname.to_string();
+                rec.avatar = avatar.map(str::to_string);
+                rec.updated_at = chrono::Utc::now();
+                Ok(true)
+            }
+            None => Ok(false),
+        }
+    }
+
     async fn update_password(&self, id: Uuid, password_hash: &str) -> AppResult<bool> {
         let mut inner = self.inner.write().unwrap();
         match inner.by_id.get_mut(&id) {

@@ -175,6 +175,23 @@ impl UserRepo for PgUserStore {
         Ok(res.rows_affected() > 0)
     }
 
+    async fn update_self_profile(
+        &self,
+        id: Uuid,
+        nickname: &str,
+        avatar: Option<&str>,
+    ) -> AppResult<bool> {
+        let res = sqlx::query(
+            "update users set nickname = $2, avatar = $3, updated_at = now() where id = $1",
+        )
+        .bind(id)
+        .bind(nickname)
+        .bind(avatar)
+        .execute(&self.pool)
+        .await?;
+        Ok(res.rows_affected() > 0)
+    }
+
     async fn update_password(&self, id: Uuid, password_hash: &str) -> AppResult<bool> {
         let res =
             sqlx::query("update users set password_hash = $2, updated_at = now() where id = $1")

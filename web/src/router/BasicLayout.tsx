@@ -48,7 +48,9 @@ export default function BasicLayout() {
   ];
 
   const userMenu: MenuProps["items"] = [
+    { key: "profile", icon: <UserOutlined />, label: "个人中心" },
     { key: "password", icon: <LockOutlined />, label: "修改密码" },
+    { type: "divider" },
     { key: "logout", icon: <LogoutOutlined />, label: "退出登录" },
   ];
 
@@ -107,6 +109,7 @@ export default function BasicLayout() {
                 onClick: ({ key }) => {
                   if (key === "logout") void handleLogout();
                   if (key === "password") setPwdOpen(true);
+                  if (key === "profile") navigate("/profile");
                 },
               }}
             >

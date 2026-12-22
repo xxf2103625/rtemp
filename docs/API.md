@@ -76,7 +76,7 @@ interface UserRow {      // 列表行，比 UserMe 多 status/updated_at
 | username | 3–32 位，`[a-zA-Z0-9_]`，创建后不可改 |
 | password | 长度取业务共享配置 `password.min_len` / `max_len`（出厂 6–64），按字符计 |
 | nickname | 1–32 位 |
-| avatar | 只读展示：种子/新建时从内置头像集随机分配；模版未开放用户自助改头像 |
+| avatar | 无上传：只能取内置头像集（`GET /auth/policy` 的 `avatars`）内的同源路径或 `null`；个人中心可自助改（`PUT /auth/profile`） |
 | roles | 非空，元素必须落在 RoleCode 取值域内 |
 | status | 0 或 1 |
 
@@ -121,8 +121,19 @@ interface UserRow {      // 列表行，比 UserMe 多 status/updated_at
 
 #### GET /api/auth/policy
 
-密码策略与分页默认值镜像（任意登录态），前端表单据此渲染、不再硬编码。
-→ `data: { "password": { "min_len": 6, "max_len": 64 }, "pagination": { "default_size": 20, "max_size": 100 } }`
+登录后可编辑项镜像（任意登录态）：密码策略、分页默认值、可选头像集。前端表单/选择器据此渲染，不再硬编码。
+→ `data: { "password": { "min_len": 6, "max_len": 64 }, "pagination": { "default_size": 20, "max_size": 100 }, "avatars": ["/avatars/a01.jpg", …] }`
+
+#### PUT /api/auth/profile
+
+本人自助改资料（个人中心），id 取自 token，任意登录态可用。只改昵称与头像，**不碰角色/状态**。
+
+```json
+{ "nickname": "小艾", "avatar": "/avatars/a03.jpg" }
+```
+
+- `nickname` 1–32 位；`avatar` 可为 `null`（清除）或内置头像集内的同源路径，越界 → 40000 `头像不在可选范围内`（无上传，可选值见 `GET /api/auth/policy` 的 `avatars`）。
+- 成功返回最新 `UserMe`，前端直接刷新会话（header 即时更新），省一次 `/auth/me`。
 
 #### PUT /api/auth/password
 

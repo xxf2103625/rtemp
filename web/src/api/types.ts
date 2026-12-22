@@ -32,11 +32,12 @@ export interface BizConfig {
   password: { min_len: number; max_len: number };
 }
 
-/** 列表行，比 UserMe 多状态、少头像 */
+/** 列表行，比 UserMe 多 status/updated_at */
 export interface UserRow {
   id: string;
   username: string;
   nickname: string;
+  avatar: string | null;
   status: 0 | 1; // 1 启用 0 停用
   roles: RoleCode[];
   created_at: string;
@@ -68,8 +69,9 @@ export interface SiteInfo {
   short_name: string;
 }
 
-/** GET /api/auth/policy 返回（密码策略 + 分页默认值镜像） */
+/** GET /api/auth/policy 返回（密码策略 + 分页默认值 + 可选头像集） */
 export interface Policy {
   password: { min_len: number; max_len: number };
   pagination: { default_size: number; max_size: number };
+  avatars: string[]; // 内置头像集（个人中心选择器；后端为唯一事实源）
 }

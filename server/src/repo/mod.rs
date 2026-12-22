@@ -127,6 +127,14 @@ pub trait UserRepo: Send + Sync {
         status: i8,
     ) -> AppResult<bool>;
 
+    /// 本人自助改资料（昵称 + 头像），不碰角色/状态。返回是否命中行。
+    async fn update_self_profile(
+        &self,
+        id: Uuid,
+        nickname: &str,
+        avatar: Option<&str>,
+    ) -> AppResult<bool>;
+
     /// 返回是否命中行（false = 账号已不存在）。
     async fn update_password(&self, id: Uuid, password_hash: &str) -> AppResult<bool>;
 
