@@ -87,6 +87,9 @@ pub fn router(state: AppState) -> Router {
 
     let app = Router::new()
         .route("/api/health", get(health::health))
+        // 就绪探针：探一次数据库，失败 503。给 LB 摘流量与滚动发布放量用；
+        // 存活探针（/api/health）不查库，两者不能合成一个，见 api/health.rs。
+        .route("/api/ready", get(health::ready))
         .route("/api/site", get(health::site))
         .route(
             "/api/auth/login",
@@ -346,6 +349,24 @@ mod http_tests {
         .await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
         assert_eq!(json["code"], 40100);
+    }
+
+    /// 就绪探针：公开可访问（不带 token），内存仓储恒 ready。
+    /// 503 分支是纯映射，钉在 api/health.rs 的 probe 单测里。
+    #[tokio::test]
+    async fn ready_probe_is_public_and_200() {
+        let (app, _) = app().await;
+        let (status, json) = body_json(
+            &app,
+            Request::builder()
+                .uri("/api/ready")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(json["code"], 0);
+        assert_eq!(json["data"]["db"], "up");
     }
 
     #[tokio::test]

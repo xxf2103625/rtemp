@@ -162,6 +162,11 @@ pub trait UserRepo: Send + Sync {
 
     /// 口令校验通过返回记录；否则 None（调用方统一报"用户名或密码错误"）。
     async fn verify_login(&self, username: &str, password: &str) -> AppResult<Option<UserRec>>;
+
+    /// 就绪探针（`GET /api/ready`）用：探一次存储可用性。PG 走 `select 1` 并**自带超时**
+    /// （连接池打满时 `acquire` 会一直等，没超时的探针只会跟着挂住，LB 看到的是探测超时
+    /// 而不是明确 503）；内存实现恒 ok。
+    async fn ping(&self) -> AppResult<()>;
 }
 
 #[async_trait]

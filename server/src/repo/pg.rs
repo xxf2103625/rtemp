@@ -221,6 +221,22 @@ impl UserRepo for PgUserStore {
         let ok = verify_password(password.to_string(), rec.password_hash.clone()).await?;
         Ok(ok.then_some(rec))
     }
+
+    async fn ping(&self) -> AppResult<()> {
+        // 500ms：就绪探针要"快速失败"。连接池打满时 acquire 会一直等，
+        // 不套超时就成了探针跟着挂死，LB 只能按超时算，拿不到明确的 503。
+        const READY_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(500);
+        tokio::time::timeout(READY_TIMEOUT, sqlx::query("select 1").fetch_one(&self.pool))
+            .await
+            .map_err(|_| {
+                AppError::Internal(anyhow::anyhow!(
+                    "数据库探测超时（>{} ms），连接池可能已被打满",
+                    READY_TIMEOUT.as_millis()
+                ))
+            })?
+            .map_err(AppError::from)?;
+        Ok(())
+    }
 }
 
 /// 种子账号（docs/DB.md §5）：argon2 哈希进程内计算。

@@ -178,6 +178,10 @@ impl UserRepo for MemUserStore {
         }
     }
 
+    async fn ping(&self) -> AppResult<()> {
+        Ok(())
+    }
+
     async fn verify_login(&self, username: &str, password: &str) -> AppResult<Option<UserRec>> {
         let rec = self.find_by_username(username).await?;
         if let Some(r) = &rec

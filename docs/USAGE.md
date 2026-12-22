@@ -243,6 +243,7 @@ RTP_JWT_SECRET=<强随机> ./target/release/rtemp-server
 - [ ] `RUST_LOG=rtemp_server=info` 降噪
 - [ ] `RTP_DB_MAX_CONNECTIONS` 按实例数与 PG `max_connections` 核算（§3.1）
 - [ ] `RTP_UPLOAD_DIR` 指向持久化卷并纳入备份（上传的头像不在数据库里，只备库会丢图）；多实例共享上传要换共享存储或对象存储
+- [ ] 探针分开设：liveness 用 `GET /api/health`（不查库，库断了也 200），readiness 用 `GET /api/ready`（探库，失败 503 → LB 摘流量）。把 ready 当 liveness 会在数据库抖动时把好进程反复杀掉
 
 ## 7. 测试
 
