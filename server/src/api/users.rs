@@ -212,12 +212,18 @@ pub async fn update(
         return Err(AppError::Forbidden("不能授予高于自身的角色".to_string()));
     }
 
+    let roles_changed = !same_role_set(&roles, &target.roles);
+    let disabled = target.status != 0 && body.status == 0;
     if !state
         .users
         .update_profile(id, &body.nickname, &roles, body.status)
         .await?
     {
         return Err(AppError::NotFound("用户不存在".to_string()));
+    }
+    // 只在角色变更或停用时吊销：roles 是 token 快照，不改角色就不该把人踢下线
+    if roles_changed || disabled {
+        state.revoke_tokens(id);
     }
     tracing::info!(id = %id, by = %user.username, "user updated");
     ok_empty()
@@ -250,6 +256,8 @@ pub async fn reset_password(
     {
         return Err(AppError::NotFound("用户不存在".to_string()));
     }
+    // 被重置者手里的旧 token 立即失效
+    state.revoke_tokens(id);
     tracing::info!(id = %id, by = %user.username, "password reset");
     ok_empty()
 }
@@ -265,6 +273,8 @@ pub async fn remove(
     }
     let target = load_target(&state, &user, id).await?;
     state.users.remove(id).await?;
+    // 已删账号不可能再登录，条目随 TTL 自然回收
+    state.revoke_tokens(id);
     tracing::info!(id = %id, username = %target.username, by = %user.username, "user deleted");
     ok_empty()
 }

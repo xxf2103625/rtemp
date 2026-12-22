@@ -16,7 +16,7 @@
 | --- | --- | --- |
 | 0 | 200 | 成功 |
 | 40000 | 400 | 参数校验失败（msg 为首条中文错误描述） |
-| 40100 | 401 | 未认证：token 缺失 / 无效 / 过期 / 账号停用（`/auth/me` 查库时检查） |
+| 40100 | 401 | 未认证：token 缺失 / 无效 / 过期 / 已被吊销（停用、改密、角色变更后，见 [AUTH.md](AUTH.md) §3）/ 账号停用（`/auth/me` 二次兜底） |
 | 40300 | 403 | 角色权限不足 / 账号停用（登录时检查） |
 | 40400 | 404 | 资源不存在 |
 | 40900 | 409 | 冲突（如用户名已存在） |
@@ -117,7 +117,7 @@ interface UserRow {      // 列表行，比 UserMe 多 status/updated_at
 
 当前用户信息，前端启动时调用以恢复会话。→ `data: UserMe`
 
-- 账号已删除或停用（status=0）→ 40100。鉴权中间件不查库（[AUTH.md](AUTH.md) §3），本接口是停用/删除对已签发 token 的主要生效点。
+- 账号已删除或停用（status=0）→ 40100。停用/删除对已签发 token 的即时生效由鉴权中间件的吊销黑名单覆盖**全部接口**（[AUTH.md](AUTH.md) §3）；本接口的查库校验是二次兜底（覆盖重启后缓存清空等情形）。
 
 #### GET /api/auth/policy
 
@@ -143,7 +143,7 @@ interface UserRow {      // 列表行，比 UserMe 多 status/updated_at
 { "old_password": "oldpass123", "password": "newpass456" }
 ```
 
-→ `data: null`。必须提供正确的 `old_password`（否则 40000 `旧密码不正确`）——否则一次 token 泄漏即可静默改密。成功后前端应清会话跳登录（JWT 无状态，旧 token 自然过期，模版不做即时吊销，见 [AUTH.md](AUTH.md) §3）。
+→ `data: null`。必须提供正确的 `old_password`（否则 40000 `旧密码不正确`）——否则一次 token 泄漏即可静默改密。成功后服务端**立即吊销本人旧 token**，前端应清会话跳登录（[AUTH.md](AUTH.md) §3）。
 
 ### 元信息（任意登录态）
 

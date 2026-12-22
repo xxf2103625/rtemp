@@ -215,6 +215,8 @@ pub async fn change_password(
     {
         return Err(AppError::Unauthorized(TOKEN_EXPIRED.to_string()));
     }
+    // 改密即吊销自己的旧 token（被盗的 token 不会跟着前端登出）
+    state.revoke_tokens(user.id);
     tracing::info!(id = %user.id, username = %user.username, "password changed by self");
     ok_empty()
 }

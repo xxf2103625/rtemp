@@ -57,8 +57,7 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/users/{id}",
             // 审计示例：仅删除操作挂 audit_layer（编辑不审计）
-            axum::routing::put(users::update)
-                .delete(users::remove.layer(audit_layer.clone())),
+            axum::routing::put(users::update).delete(users::remove.layer(audit_layer.clone())),
         )
         .route(
             "/users/{id}/password",
@@ -182,6 +181,7 @@ mod http_tests {
     use super::router;
     use crate::auth::Role;
     use crate::auth::jwt;
+    use crate::auth::revoke::Revocations;
     use crate::biz_config::SharedBiz;
     use crate::config::Config;
     use crate::repo::memory::{MemAuditStore, MemBizStore, MemUserStore};
@@ -206,6 +206,7 @@ mod http_tests {
             biz_store,
             audit,
             std::sync::Arc::new(crate::rate::LoginLimiter::default()),
+            std::sync::Arc::new(Revocations::new(86_400)),
         );
         let app = router(state.clone());
         (app, state)
@@ -510,18 +511,28 @@ mod http_tests {
                 .unwrap()
         };
         // 非内置集路径（且非同源）→ 拒绝
-        let (status, json) = body_json(&app, put(r#"{"nickname":"改名","avatar":"/etc/passwd"}"#)).await;
+        let (status, json) =
+            body_json(&app, put(r#"{"nickname":"改名","avatar":"/etc/passwd"}"#)).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
         assert_eq!(json["msg"], "头像不在可选范围内");
 
         // 合法：昵称 + 内置头像 → 返回最新 UserMe
-        let (status, json) = body_json(&app, put(r#"{"nickname":"改名","avatar":"/avatars/a03.svg"}"#)).await;
+        let (status, json) = body_json(
+            &app,
+            put(r#"{"nickname":"改名","avatar":"/avatars/a03.svg"}"#),
+        )
+        .await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(json["data"]["nickname"], "改名");
         assert_eq!(json["data"]["avatar"], "/avatars/a03.svg");
 
         // 落库；角色/状态不被自助接口改动
-        let rec = state.users.find_by_username("viewer").await.unwrap().unwrap();
+        let rec = state
+            .users
+            .find_by_username("viewer")
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(rec.nickname, "改名");
         assert_eq!(rec.avatar.as_deref(), Some("/avatars/a03.svg"));
         assert_eq!(rec.roles, vec![Role::Viewer]);
@@ -558,6 +569,18 @@ mod http_tests {
         let (status, _) = body_json(&app, req).await;
         assert_eq!(status, StatusCode::OK);
 
+        // 改密会吊销本人旧 token（docs/AUTH.md §3）：原 token 此刻应当 401
+        let (revoked, _) = body_json(&app, get("/api/roles", auth.clone())).await;
+        assert_eq!(
+            revoked,
+            StatusCode::UNAUTHORIZED,
+            "本人改密后旧 token 立即失效"
+        );
+        // 以下断言只关心审计，改用新签发的 token。`iat` 是秒级粒度，与吊销同秒签发的
+        // token 一并判失效，故先跨过这一秒
+        tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
+        let auth = format!("Bearer {}", token_for(&state, "admin").await);
+
         // 命中非审计接口：GET /roles、GET /auth/me
         let (s2, _) = body_json(&app, get("/api/roles", auth.clone())).await;
         assert_eq!(s2, StatusCode::OK);
@@ -587,5 +610,112 @@ mod http_tests {
         let (_, j) = body_json(&app, get("/api/audit-logs", auth)).await;
         assert_eq!(j["data"]["total"], 2, "失败的审计接口调用也要记录");
         assert_eq!(j["data"]["list"][0]["status"], 400, "倒序：最新在前");
+    }
+
+    fn bearer(t: &str) -> String {
+        format!("Bearer {t}")
+    }
+
+    #[tokio::test]
+    async fn disable_revokes_old_token_on_every_endpoint() {
+        let (app, state) = app().await;
+        let viewer = state
+            .users
+            .find_by_username("viewer")
+            .await
+            .unwrap()
+            .expect("种子账号存在");
+        let viewer_token = token_for(&state, "viewer").await;
+        let admin_token = token_for(&state, "admin").await;
+
+        // 管理员停用 viewer
+        let disable = Request::builder()
+            .method("PUT")
+            .uri(format!("/api/users/{}", viewer.id))
+            .header("content-type", "application/json")
+            .header("authorization", bearer(&admin_token))
+            .body(Body::from(format!(
+                r#"{{"nickname":"{}","roles":["viewer"],"status":0}}"#,
+                viewer.nickname
+            )))
+            .unwrap();
+        let (status, _) = body_json(&app, disable).await;
+        assert_eq!(status, StatusCode::OK);
+
+        // 旧 token 打任意接口都 401：生效点不再只有 /auth/me
+        let dead = Request::builder()
+            .uri("/api/auth/policy")
+            .header("authorization", bearer(&viewer_token))
+            .body(Body::empty())
+            .unwrap();
+        let (status, json) = body_json(&app, dead).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(json["code"], 40100);
+
+        // 未被吊销的用户不受影响
+        let ok = Request::builder()
+            .uri("/api/auth/policy")
+            .header("authorization", bearer(&admin_token))
+            .body(Body::empty())
+            .unwrap();
+        let (status, _) = body_json(&app, ok).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn password_reset_revokes_old_token_but_spares_new_login() {
+        let (app, state) = app().await;
+        let viewer = state
+            .users
+            .find_by_username("viewer")
+            .await
+            .unwrap()
+            .expect("种子账号存在");
+        let old_token = token_for(&state, "viewer").await;
+        let admin_token = token_for(&state, "admin").await;
+
+        let reset = Request::builder()
+            .method("PUT")
+            .uri(format!("/api/users/{}/password", viewer.id))
+            .header("content-type", "application/json")
+            .header("authorization", bearer(&admin_token))
+            .body(Body::from(r#"{"password":"newpass123"}"#))
+            .unwrap();
+        let (status, _) = body_json(&app, reset).await;
+        assert_eq!(status, StatusCode::OK);
+
+        let dead = Request::builder()
+            .uri("/api/auth/policy")
+            .header("authorization", bearer(&old_token))
+            .body(Body::empty())
+            .unwrap();
+        let (status, json) = body_json(&app, dead).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(json["code"], 40100);
+
+        // iat 是秒级粒度：跨过这一秒后，用新密码登录拿到的 token 必须可用
+        tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
+        let login = Request::builder()
+            .method("POST")
+            .uri("/api/auth/login")
+            .header("content-type", "application/json")
+            // oneshot 不走 make_service，限流要的 ConnectInfo 手动塞扩展位
+            .extension(axum::extract::connect_info::ConnectInfo(
+                "127.0.0.1:54321".parse::<std::net::SocketAddr>().unwrap(),
+            ))
+            .body(Body::from(
+                r#"{"username":"viewer","password":"newpass123"}"#,
+            ))
+            .unwrap();
+        let (status, json) = body_json(&app, login).await;
+        assert_eq!(status, StatusCode::OK);
+        let fresh = json["data"]["token"].as_str().unwrap().to_string();
+        let alive = Request::builder()
+            .uri("/api/auth/policy")
+            .header("authorization", bearer(&fresh))
+            .body(Body::empty())
+            .unwrap();
+        let (status, _) = body_json(&app, alive).await;
+        assert_eq!(status, StatusCode::OK, "吊销只杀旧 token，不牵连新登录");
     }
 }

@@ -80,11 +80,13 @@ pub struct AuthUser { pub id: Uuid, pub username: String, pub roles: Vec<Role> }
 // roles 反序列化为 Vec<Role>，未知角色码视为 token 失效 → 40100
 ```
 
-角色编入 JWT claims（`sub` + `roles`），鉴权全程无 DB——每请求一次 DB 读对模版不值当，接受此权衡。代价与出口：
+角色编入 JWT claims（`sub` + `roles`），鉴权全程无 DB——每请求一次 DB 读对模版不值当。即时吊销用**进程内黑名单**补上，热路径仍然不查库（`src/auth/revoke.rs`）：
 
-- **角色变更**：需重新登录生效（token 里的 roles 是快照）。
-- **停用/删除账号**：token 到期前仍验签通过，但 `/auth/me`（前端路由守卫每次会话刷新必打）查库并校验 `status`，停用即 40100 踢回登录页。故停用/删除的生效点 = 登录 + `/auth/me`，非"实时全接口"。
-- 需要"改密/停用即刻吊销全部 token"时，加 `users.token_version` 列、验签后比对 `iat`（模版未做）。
+- **机制**：`user_id -> 吊销时刻`；中间件验签后比对 `token.iat <= 吊销时刻` → 40100。吊销之后重新登录拿到的新 token（`iat` 更大）自动放行，无需清理条目。
+- **条目 TTL = JWT 有效期**（`jwt_expires_in`）：最晚受害的是"与吊销同一秒签发"那枚，它在 `吊销时刻 + expires_in` 自然过期，此后条目失去判别意义即被丢弃。内存上界 = 一个 token 生命周期内被吊销过的用户数，无需后台清理任务。
+- **触发吊销**：停用、本人改密、管理员重置密码、角色变更、删除。**自助改昵称/头像不吊销**（纯展示字段，否则每次编辑都掉线）。
+- **生效范围 = 全部接口**（不再依赖 `/auth/me` 收敛）；`/auth/me` 的查库校验保留为二次兜底。
+- **已知边界**（`iat` 秒级粒度的固有代价，非实现缺陷）：与吊销同秒签发的 token 一并判失效（同秒内刚登录会被多踢一次，重登即好）；黑名单是进程内状态，**重启清空**，重启前被吊销的 token 重新可用直到自然过期；多副本部署各副本缓存独立（模版按单实例设计，同 `SharedBiz`）。要跨副本共享才需要引入 `token_version` 列或外部缓存。
 
 路由级要求用扩展位声明，全局只挂一个鉴权中间件：
 
@@ -148,3 +150,4 @@ export const allows = (roles: RoleCode[], required: RoleCode) =>
 - `allows` 边界：空集合、同 rank、跨 rank、super 恒真。
 - 中间件：无头 401 / 坏签名 401 / 过期 401 / 角色不足 403 / 通过时 handler 能取到 `AuthUser`。
 - 以上已由 `api/mod.rs` 的 `http_tests`（内存仓储 + `Router::oneshot`）落地：含"层序写反则 viewer 打 admin 路由会变 200"这条回归钉死、未知角色码 token → 401、停用账号 `/auth/me` → 401、本人改密必须验旧口令。
+- 吊销语义：`auth/revoke.rs` 单测覆盖边界秒、TTL 到期回收、吊销不牵连他人；`http_tests` 覆盖"停用/重置密码后旧 token 打任意接口 401""新登录不受牵连""本人改密自吊销"。

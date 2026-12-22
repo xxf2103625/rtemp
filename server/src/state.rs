@@ -1,9 +1,11 @@
 use std::sync::Arc;
 
+use crate::auth::revoke::Revocations;
 use crate::biz_config::SharedBiz;
 use crate::config::Config;
 use crate::rate::LoginLimiter;
 use crate::repo::{AuditStore, BizStore, UserRepo};
+use uuid::Uuid;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -17,6 +19,8 @@ pub struct AppState {
     pub audit: Arc<dyn AuditStore>,
     /// 登录限流（按 IP，src/rate.rs）
     pub limiter: Arc<LoginLimiter>,
+    /// token 吊销黑名单（进程内，TTL = JWT 有效期，docs/AUTH.md §3）
+    pub revocations: Arc<Revocations>,
 }
 
 impl AppState {
@@ -27,6 +31,7 @@ impl AppState {
         biz_store: Arc<dyn BizStore>,
         audit: Arc<dyn AuditStore>,
         limiter: Arc<LoginLimiter>,
+        revocations: Arc<Revocations>,
     ) -> Self {
         Self {
             config: Arc::new(config),
@@ -35,6 +40,13 @@ impl AppState {
             biz_store,
             audit,
             limiter,
+            revocations,
         }
+    }
+
+    /// 吊销该用户此刻（含本秒）之前签发的全部 token：停用 / 改密 / 重置密码 /
+    /// 角色变更 / 删除时调用。中间件在内存比对 `iat`，热路径不查库（docs/AUTH.md §3）。
+    pub fn revoke_tokens(&self, id: Uuid) {
+        self.revocations.revoke(id, chrono::Utc::now().timestamp());
     }
 }

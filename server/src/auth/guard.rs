@@ -3,6 +3,7 @@ use axum::http::header::AUTHORIZATION;
 use axum::http::request::Parts;
 use axum::middleware::Next;
 use axum::response::Response;
+use chrono::Utc;
 use std::task::{Context, Poll};
 use tower::Layer;
 use uuid::Uuid;
@@ -57,6 +58,13 @@ fn auth_from_parts(parts: &Parts, state: &AppState) -> AppResult<AuthUser> {
     let claims = jwt::verify(&state.config.jwt_secret, token)?;
     let id = Uuid::parse_str(&claims.sub)
         .map_err(|_| AppError::Unauthorized("登录已过期，请重新登录".to_string()))?;
+    // 吊销黑名单（进程内，不查库）：停用/改密/角色变更即刻对全部接口生效
+    if state
+        .revocations
+        .is_revoked(id, claims.iat, Utc::now().timestamp())
+    {
+        return Err(AppError::Unauthorized("登录已失效，请重新登录".to_string()));
+    }
     Ok(AuthUser {
         id,
         username: claims.username,

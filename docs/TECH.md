@@ -102,6 +102,6 @@ rtemp/
 
 ## 鉴权与 RBAC
 
-- 登录换 JWT（access token，默认 24h，模版不引入 refresh token）；claims 携带 `sub` + `roles`，鉴权全程无 DB。
+- 登录换 JWT（access token，默认 24h，模版不引入 refresh token）；claims 携带 `sub` + `roles`，鉴权全程无 DB。即时吊销走进程内黑名单（条目 TTL = token 有效期），热路径仍不查库（AUTH.md §3）。
 - 颗粒度为 role：角色是 Rust 代码级枚举（`super_admin / admin / viewer`，带 rank 层级），不落库、无动态权限表；设计见 [AUTH.md](AUTH.md)，接口约束见 [API.md](API.md)。
 - 数据库已实现：[DB.md](DB.md)（`users` + `biz_config` 两表，sqlx migrate 启动期自动执行；角色仍为代码枚举不落库）。`--features memory-store` 切内存实现（单测/无库开发）。

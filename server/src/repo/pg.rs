@@ -413,7 +413,10 @@ mod pg_tests {
     async fn audit_record_and_page() {
         let pool = test_pool().await;
         let store = PgAuditStore::new(pool.clone());
-        sqlx::query("delete from audit_log").execute(&pool).await.unwrap();
+        sqlx::query("delete from audit_log")
+            .execute(&pool)
+            .await
+            .unwrap();
         for i in 0..3i64 {
             store
                 .record(AuditRecord {
@@ -436,7 +439,10 @@ mod pg_tests {
         // 第二页拿到最早那条
         let (p2, _) = store.page(2, 2).await.unwrap();
         assert_eq!(p2[0].actor_username.as_deref(), Some("u0"));
-        sqlx::query("delete from audit_log").execute(&pool).await.unwrap();
+        sqlx::query("delete from audit_log")
+            .execute(&pool)
+            .await
+            .unwrap();
     }
 
     /// 0002 回归：删掉"最后编辑业务配置的用户"必须成功，引用行 updated_by 置空

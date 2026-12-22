@@ -143,7 +143,7 @@ rtemp/
 
 ### 修改密码
 
-右上角用户名 → 修改密码 → 输入**旧密码** + 新密码两次。旧密码错误 → 40000（防一次 token 泄漏即静默改密）。成功后**强制退出，用新密码重新登录**（旧 token 无法撤销，自然过期）。
+右上角用户名 → 修改密码 → 输入**旧密码** + 新密码两次。旧密码错误 → 40000（防一次 token 泄漏即静默改密）。成功后**强制退出，用新密码重新登录**（服务端同时吊销旧 token，旧 token 立即失效）。
 
 ### 业务配置（admin+）
 
@@ -237,6 +237,7 @@ cd web && pnpm build               # tsc 类型检查 + 构建
 | 登录后接口全 401 | `RTP_JWT_SECRET` 中途改过，旧 token 验签失败，清 localStorage 重登 |
 | 登录返回 42900 | 同 IP 超过 10 次/分钟（反代后按代理 IP 计），等一分钟或改 `src/rate.rs` 阈值 |
 | release 构建拒绝启动 | 出厂 JWT 密钥 fail-fast：注入 `RTP_JWT_SECRET` 或显式 `RTP_ALLOW_DEV_JWT_SECRET=true` |
+| 刚改完密码/被停用就 401 | 正常：吊销黑名单立即生效（AUTH.md §3）。重启服务会清空缓存，重启前被吊销的 token 重新可用直到自然过期 |
 | 暗色主题四周白边 | 自定义全局样式覆盖了 `html/body` 底色（antd 变量作用域不含 body），参考 `web/src/styles/global.css` |
 | 启动报"数据库连接失败" | PG 未启动或连接串不对：`brew services list` 确认 `postgresql@17 started`；或临时 `cargo run --features memory-store` |
 | 415 Expected request with Content-Type | 手搓 curl 忘了 `-H 'Content-Type: application/json'`，前端 axios 无此问题 |

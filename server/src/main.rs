@@ -60,6 +60,8 @@ async fn main() {
         (users, store, biz, audit)
     };
 
+    // 吊销缓存 TTL 与 token 有效期对齐：条目到期时受它影响的 token 也已自然过期
+    let revocations = std::sync::Arc::new(auth::revoke::Revocations::new(config.jwt_expires_secs));
     let state = state::AppState::new(
         config,
         biz_config::SharedBiz::new(biz),
@@ -67,6 +69,7 @@ async fn main() {
         biz_store,
         audit,
         std::sync::Arc::new(rate::LoginLimiter::default()),
+        revocations,
     );
     tracing::info!(site = %state.biz.read().site.name, "business config loaded");
 
