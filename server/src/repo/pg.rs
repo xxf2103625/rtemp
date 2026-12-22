@@ -215,18 +215,10 @@ impl UserRepo for PgUserStore {
         let Some(rec) = self.find_by_username(username).await? else {
             // 时间均衡：用户不存在也跑一次 argon2（结果丢弃），
             // 否则响应时间差直接暴露"用户名不存在"
-            let password = password.to_string();
-            let _ = tokio::task::spawn_blocking(move || verify_password(&password, DUMMY_HASH))
-                .await
-                .map_err(|e| AppError::Internal(e.into()))?;
+            let _ = verify_password(password.to_string(), DUMMY_HASH.to_string()).await?;
             return Ok(None);
         };
-        // argon2 校验是 CPU 密集（几十 ms），移出 async 上下文
-        let hash = rec.password_hash.clone();
-        let password = password.to_string();
-        let ok = tokio::task::spawn_blocking(move || verify_password(&password, &hash))
-            .await
-            .map_err(|e| AppError::Internal(e.into()))?;
+        let ok = verify_password(password.to_string(), rec.password_hash.clone()).await?;
         Ok(ok.then_some(rec))
     }
 }
@@ -250,7 +242,7 @@ pub async fn seed_users(pool: &PgPool) -> AppResult<()> {
         )
         .bind(username)
         .bind(nickname)
-        .bind(hash_password(password))
+        .bind(hash_password(password.to_string()).await?)
         // 绑标量 + SQL 侧 array[]：直接绑 Vec 会被包成二维数组（实测）
         .bind(role)
         .bind(random_avatar())
@@ -455,7 +447,7 @@ mod pg_tests {
         let mut rec = new_rec();
         rec.username = format!("fk_{}", &Uuid::new_v4().simple().to_string()[..12]);
         rec.nickname = "fk 探针".into();
-        rec.password_hash = hash_password("pwd12345");
+        rec.password_hash = hash_password("pwd12345".to_string()).await.unwrap();
         rec.roles = vec![Role::Admin];
         let id = repo.insert(rec).await.unwrap();
 
@@ -518,7 +510,7 @@ mod pg_tests {
         let mut rec = new_rec();
         rec.username = uname.clone();
         rec.nickname = "测试号".into();
-        rec.password_hash = hash_password("pwd12345");
+        rec.password_hash = hash_password("pwd12345".to_string()).await.unwrap();
         rec.roles = vec![Role::Admin];
         let id = repo.insert(rec).await.unwrap();
 
@@ -547,7 +539,7 @@ mod pg_tests {
         assert_eq!((r.nickname.as_str(), r.status), ("改名", 0));
         assert_eq!(r.roles, vec![Role::Viewer]);
 
-        repo.update_password(id, &hash_password("newpwd1"))
+        repo.update_password(id, &hash_password("newpwd1".to_string()).await.unwrap())
             .await
             .unwrap();
         assert!(

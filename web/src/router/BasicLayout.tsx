@@ -1,4 +1,5 @@
-import { Avatar, Dropdown, Layout, Menu, Space, type MenuProps } from "antd";
+import { Suspense } from "react";
+import { Avatar, Dropdown, Layout, Menu, Space, Spin, type MenuProps } from "antd";
 import { useState } from "react";
 import {
   DashboardOutlined,
@@ -122,7 +123,10 @@ export default function BasicLayout() {
           </Space>
         </Header>
         <Content style={{ margin: 24 }}>
-          <Outlet />
+          {/* 路由级分包（router/index.tsx）的兜底：切页时短暂 loading */}
+          <Suspense fallback={<Spin style={{ marginTop: 96 }} />}>
+            <Outlet />
+          </Suspense>
         </Content>
       </Layout>
       <ChangePasswordModal open={pwdOpen} onClose={() => setPwdOpen(false)} />

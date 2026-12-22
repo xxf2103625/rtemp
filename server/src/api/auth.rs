@@ -205,12 +205,15 @@ pub async fn change_password(
         .find_by_id(user.id)
         .await?
         .ok_or_else(|| AppError::Unauthorized(TOKEN_EXPIRED.to_string()))?;
-    if !crate::repo::verify_password(&body.old_password, &rec.password_hash) {
+    if !crate::repo::verify_password(body.old_password.clone(), rec.password_hash.clone()).await? {
         return Err(AppError::BadRequest("旧密码不正确".to_string()));
     }
     if !state
         .users
-        .update_password(user.id, &crate::repo::hash_password(&body.password))
+        .update_password(
+            user.id,
+            &crate::repo::hash_password(body.password.clone()).await?,
+        )
         .await?
     {
         return Err(AppError::Unauthorized(TOKEN_EXPIRED.to_string()));

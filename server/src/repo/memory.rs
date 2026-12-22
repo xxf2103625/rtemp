@@ -10,8 +10,8 @@ use crate::auth::{Access, Role};
 use crate::biz_config::BizConfig;
 use crate::error::{AppError, AppResult};
 use crate::repo::{
-    AuditEntry, AuditRecord, AuditStore, BizStore, DUMMY_HASH, UserRec, UserRepo, hash_password,
-    new_rec, random_avatar, verify_password,
+    AuditEntry, AuditRecord, AuditStore, BizStore, DUMMY_HASH, UserRec, UserRepo,
+    hash_password_blocking, new_rec, random_avatar, verify_password,
 };
 
 #[derive(Default)]
@@ -40,7 +40,8 @@ impl MemUserStore {
                 username: username.into(),
                 nickname: nickname.into(),
                 avatar: Some(random_avatar()),
-                password_hash: hash_password(password),
+                // 启动期/夹具路径，无 runtime 可阻塞，用同步版
+                password_hash: hash_password_blocking(password),
                 roles: vec![role],
                 ..new_rec()
             };
@@ -180,12 +181,12 @@ impl UserRepo for MemUserStore {
     async fn verify_login(&self, username: &str, password: &str) -> AppResult<Option<UserRec>> {
         let rec = self.find_by_username(username).await?;
         if let Some(r) = &rec
-            && verify_password(password, &r.password_hash)
+            && verify_password(password.to_string(), r.password_hash.clone()).await?
         {
             return Ok(rec);
         }
         // 与 PG 版同构：失败路径也跑一次校验，抹平时间侧信道
-        verify_password(password, DUMMY_HASH);
+        let _ = verify_password(password.to_string(), DUMMY_HASH.to_string()).await?;
         Ok(None)
     }
 }
@@ -246,12 +247,22 @@ impl AuditStore for MemAuditStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // 运行期路径只用 hash_password_blocking（种子），async 版仅此处验证
+    use crate::repo::hash_password;
 
-    #[test]
-    fn hash_verify_roundtrip() {
-        let h = hash_password("admin123");
-        assert!(verify_password("admin123", &h), "verify own hash");
-        assert!(!verify_password("wrong", &h));
+    #[tokio::test]
+    async fn hash_verify_roundtrip() {
+        let h = hash_password("admin123".to_string()).await.unwrap();
+        assert!(
+            verify_password("admin123".to_string(), h.clone())
+                .await
+                .unwrap(),
+            "verify own hash"
+        );
+        assert!(
+            !verify_password("wrong".to_string(), h).await.unwrap(),
+            "错口令必须验不过"
+        );
     }
 
     #[tokio::test]

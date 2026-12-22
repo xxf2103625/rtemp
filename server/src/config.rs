@@ -18,6 +18,9 @@ pub struct Config {
     /// memory-store feature 构建不连库，字段保留仅为配置面完整
     #[cfg_attr(feature = "memory-store", allow(dead_code))]
     pub database_url: String,
+    /// PG 连接池上限；memory-store 构建不建池，同样只作配置面完整
+    #[cfg_attr(feature = "memory-store", allow(dead_code))]
+    pub db_max_connections: u32,
     pub jwt_secret: String,
     pub jwt_expires_secs: i64,
     pub cors_origins: Vec<String>,
@@ -38,6 +41,7 @@ pub struct RuntimeFile {
     pub host: String,
     pub port: u16,
     pub database_url: String,
+    pub db_max_connections: u32,
     pub jwt_secret: String,
     pub jwt_expires_secs: i64,
     /// 显式允许出厂密钥跑 release（默认 false；debug 构建隐式放行、仅告警）
@@ -86,6 +90,18 @@ fn check_jwt(secret: &str, expires_secs: i64, allow_dev: bool) -> AppResult<()> 
     Ok(())
 }
 
+/// 连接池上限的合理区间：下限 1（0 会让每个请求 acquire 失败），
+/// 上限 100（PG 默认 max_connections 就是 100，再高要先调 PG）。
+fn check_pool(max_connections: u32) -> AppResult<()> {
+    if !(1..=100).contains(&max_connections) {
+        return Err(AppError::Internal(anyhow::anyhow!(
+            "db_max_connections 需在 1 ~ 100 之间，当前 {max_connections}\
+             （上限受 PG max_connections 约束，见 docs/USAGE.md §3）"
+        )));
+    }
+    Ok(())
+}
+
 impl Config {
     /// 读 YAML 默认值并应用 RTP_* 覆盖，返回（运行时配置，业务配置默认值）。
     /// 文件路径可用 `RTP_CONFIG_FILE` 指定，默认 `config/default.yaml`。
@@ -100,6 +116,8 @@ impl Config {
         let jwt_expires_secs = env_parse("RTP_JWT_EXPIRES_SECS", r.jwt_expires_secs)?;
         let allow_dev = env_parse("RTP_ALLOW_DEV_JWT_SECRET", r.allow_dev_jwt_secret)?;
         check_jwt(&jwt_secret, jwt_expires_secs, allow_dev)?;
+        let db_max_connections = env_parse("RTP_DB_MAX_CONNECTIONS", r.db_max_connections)?;
+        check_pool(db_max_connections)?;
 
         let cors_origins: Vec<String> = env_or("RTP_CORS_ORIGINS", &r.cors_origins.join(","))
             .split(',')
@@ -123,6 +141,7 @@ impl Config {
                 host: env_or("RTP_HOST", &r.host),
                 port: env_parse("RTP_PORT", r.port)?,
                 database_url: env_or("RTP_DATABASE_URL", &r.database_url),
+                db_max_connections,
                 jwt_secret,
                 jwt_expires_secs,
                 cors_origins,
@@ -148,6 +167,7 @@ mod tests {
             "postgres://rtemp:rtemp123@localhost:5432/rtemp"
         );
         assert_eq!(cfg.cors_origins, vec!["http://localhost:5173".to_string()]);
+        assert_eq!(cfg.db_max_connections, 10);
         assert_eq!(biz.site.name, "rtemp 后台管理");
         assert_eq!(biz.pagination.default_size, 20);
         assert_eq!(biz.password.max_len, 64);

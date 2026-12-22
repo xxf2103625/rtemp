@@ -176,7 +176,7 @@ pub async fn create(
     rec.username = body.username.clone();
     rec.nickname = body.nickname;
     rec.avatar = Some(crate::repo::random_avatar());
-    rec.password_hash = crate::repo::hash_password(&body.password);
+    rec.password_hash = crate::repo::hash_password(body.password.clone()).await?;
     rec.roles = roles;
     rec.status = body.status;
     // 并发重名由 DB 唯一约束兜底（insert 内 23505 → 40900）
@@ -251,7 +251,10 @@ pub async fn reset_password(
     }
     if !state
         .users
-        .update_password(id, &crate::repo::hash_password(&body.password))
+        .update_password(
+            id,
+            &crate::repo::hash_password(body.password.clone()).await?,
+        )
         .await?
     {
         return Err(AppError::NotFound("用户不存在".to_string()));

@@ -9,6 +9,10 @@ runtime:
   host: 0.0.0.0
   port: 8080
   database_url: postgres://rtemp:rtemp123@localhost:5432/rtemp
+  # 连接池上限：并发 DB 请求的第一道天花板（超出的请求排队等连接）。
+  # 实测 90 并发打列表接口、上限 10 时 p50 从 ~10ms 涨到 70ms。
+  # 经验值：PG max_connections（默认 100）÷ 实例数，留余量给运维连接。
+  db_max_connections: 10
   jwt_secret: rtemp-dev-secret-change-me
   jwt_expires_secs: 86400
   # 出厂密钥仅 debug 构建自动放行（告警）；release 构建必须换密钥，

@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use crate::auth::Role;
 use crate::biz_config::BizConfig;
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
 
 #[derive(Debug, Clone)]
 pub struct UserRec {
@@ -48,10 +48,22 @@ pub fn new_rec() -> UserRec {
     }
 }
 
-pub fn hash_password(password: &str) -> String {
+/// argon2 单次 ~18ms CPU（m=19456/t=2/p=1，release 实测）。**只暴露 async 版**：
+/// 阻塞成本关在 `spawn_blocking` 里，调用方无从忘记包——同步版曾让改密/建号
+/// handler 占住 tokio worker，实测把无关接口的 p90 从 0.5ms 拉到 2.9ms。
+pub async fn hash_password(password: String) -> AppResult<String> {
+    tokio::task::spawn_blocking(move || hash_password_blocking(&password))
+        .await
+        .map_err(|e| AppError::Internal(e.into()))
+}
+
+/// 同步版仅供**启动期种子**与测试夹具（没有 runtime 可阻塞）；
+/// 运行期一律走 [`hash_password`]。
+pub(crate) fn hash_password_blocking(password: &str) -> String {
     use argon2::{Argon2, PasswordHasher};
 
     // argon2 0.6：内部自动生成随机 salt
+    // panic 落在 spawn_blocking 里，由 JoinError 转成 50000，不会带走 worker
     Argon2::default()
         .hash_password(password.as_bytes())
         .expect("argon2 hash")
@@ -86,7 +98,14 @@ pub(crate) fn random_avatar() -> String {
     AVATARS[i].to_string()
 }
 
-pub(crate) fn verify_password(password: &str, hash: &str) -> bool {
+/// 同 [`hash_password`]：CPU 密集的 argon2 校验跑在 `spawn_blocking` 里。
+pub(crate) async fn verify_password(password: String, hash: String) -> AppResult<bool> {
+    tokio::task::spawn_blocking(move || verify_password_blocking(&password, &hash))
+        .await
+        .map_err(|e| AppError::Internal(e.into()))
+}
+
+fn verify_password_blocking(password: &str, hash: &str) -> bool {
     use argon2::{Argon2, PasswordHash, PasswordVerifier};
 
     PasswordHash::new(hash)

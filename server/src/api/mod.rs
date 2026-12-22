@@ -12,6 +12,7 @@ use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use tower::Service;
+use tower_http::compression::{CompressionLayer, CompressionLevel};
 use tower_http::cors::CorsLayer;
 use tower_http::services::{ServeDir, ServeFile};
 
@@ -101,8 +102,22 @@ pub fn router(state: AppState) -> Router {
                 if is_api_path(req.uri().path()) {
                     return Ok::<_, std::convert::Infallible>(api_not_found().await);
                 }
+                let immutable = req.uri().path().starts_with("/assets/");
                 Ok::<_, std::convert::Infallible>(match spa.call(req).await {
-                    Ok(resp) => resp.map(axum::body::Body::new),
+                    Ok(resp) => {
+                        let mut resp = resp.map(axum::body::Body::new);
+                        // vite 产物文件名带内容 hash，可永久缓存；index.html 必须每次校验，
+                        // 否则部署后浏览器还引用旧 hash 的 chunk（分包越多，旧引用越容易 404）。
+                        resp.headers_mut().insert(
+                            header::CACHE_CONTROL,
+                            HeaderValue::from_static(if immutable {
+                                "public, max-age=31536000, immutable"
+                            } else {
+                                "no-cache"
+                            }),
+                        );
+                        resp
+                    }
                     Err(e) => {
                         AppError::Internal(anyhow::anyhow!("静态文件服务故障: {e}")).into_response()
                     }
@@ -113,8 +128,18 @@ pub fn router(state: AppState) -> Router {
         tracing::warn!(dir = %state.config.static_dir, "static dir missing, serving API only");
         app.fallback(api_404_no_spa)
     };
-    // 最后加层：API 与静态产物统一带安全响应头
-    app.layer(axum::middleware::from_fn(security_headers))
+    // API 与静态产物统一带安全响应头
+    let app = app.layer(axum::middleware::from_fn(security_headers));
+    // 压缩放最外层（静态产物 + JSON 都压）。前端已按路由分包，但分包只减少"下几个文件"，
+    // 不压缩首屏仍是原文：实测 1.29 MB 原文 vs ~330 kB gzip。级别取 4 而不是各算法默认值
+    // （br 默认 11）：300 kB 的 react chunk 压一次要 ~100ms CPU/请求，4 级体积只大几个百分点。
+    // 小响应由 tower-http 默认谓词（SizeAbove + 内容类型白名单）跳过，不白烧 CPU。
+    app.layer(
+        CompressionLayer::new()
+            .gzip(true)
+            .br(true)
+            .quality(CompressionLevel::Precise(4)),
+    )
 }
 
 /// 基础安全头。CSP 的 style-src 'unsafe-inline' 是 antd css-in-js 的硬需求；
@@ -228,6 +253,23 @@ mod http_tests {
         )
         .unwrap()
         .0
+    }
+
+    /// 审计写已移出响应路径（spawn，见 api/audit.rs），断言前等它落地
+    async fn wait_audit_total(app: &axum::Router, auth: &str, want: u64) -> serde_json::Value {
+        for _ in 0..100 {
+            let req = Request::builder()
+                .uri("/api/audit-logs")
+                .header("authorization", auth)
+                .body(Body::empty())
+                .unwrap();
+            let (_, j) = body_json(app, req).await;
+            if j["data"]["total"].as_u64() == Some(want) {
+                return j;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        panic!("审计写入未在 2s 内落地（期望 {want} 条）");
     }
 
     async fn body_json(app: &axum::Router, req: Request<Body>) -> (StatusCode, serde_json::Value) {
@@ -553,8 +595,7 @@ mod http_tests {
         };
 
         // 基线：空
-        let (_, j) = body_json(&app, get("/api/audit-logs", auth.clone())).await;
-        assert_eq!(j["data"]["total"], 0);
+        wait_audit_total(&app, &auth, 0).await;
 
         // 命中审计接口：改密（PUT /auth/password）
         let req = Request::builder()
@@ -588,8 +629,7 @@ mod http_tests {
         assert_eq!(s3, StatusCode::OK);
 
         // 只记了改密一条；GET 类不审计
-        let (_, j) = body_json(&app, get("/api/audit-logs", auth.clone())).await;
-        assert_eq!(j["data"]["total"], 1, "只审计显式挂 audit_layer 的接口");
+        let j = wait_audit_total(&app, &auth, 1).await;
         let e = &j["data"]["list"][0];
         assert_eq!(e["method"], "PUT");
         // nest("/api") 会剥掉前缀，审计层记录的是路由路径（不含 /api 挂载前缀）
@@ -607,8 +647,7 @@ mod http_tests {
             .unwrap();
         let (status, _) = body_json(&app, bad).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
-        let (_, j) = body_json(&app, get("/api/audit-logs", auth)).await;
-        assert_eq!(j["data"]["total"], 2, "失败的审计接口调用也要记录");
+        let j = wait_audit_total(&app, &auth, 2).await;
         assert_eq!(j["data"]["list"][0]["status"], 400, "倒序：最新在前");
     }
 

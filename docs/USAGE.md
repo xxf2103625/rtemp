@@ -93,6 +93,7 @@ rtemp/
 | `RTP_HOST` | `0.0.0.0` | 监听地址 |
 | `RTP_PORT` | `8080` | 监听端口 |
 | `RTP_DATABASE_URL` | `postgres://rtemp:rtemp123@localhost:5432/rtemp` | PostgreSQL 连接串 |
+| `RTP_DB_MAX_CONNECTIONS` | `10` | 连接池上限（1~100，上限受 PG `max_connections` 约束）。并发 DB 请求的第一道天花板：实测 90 并发打列表、上限 10 时 p50 从 ~10ms 涨到 70ms（排队等连接）。经验值 = PG `max_connections` ÷ 实例数，留余量给运维连接 |
 | `RTP_JWT_SECRET` | `rtemp-dev-secret-change-me` | **生产必改**，HS256 签名密钥；空值拒绝启动，出厂值 release 构建拒绝启动 |
 | `RTP_JWT_EXPIRES_SECS` | `86400` | token 有效期（秒），合法区间 1 ~ 2592000。它同时决定吊销缓存的保留时长（TTL 取此值）；**调小**后已签发的旧 token 仍按旧 `exp` 存活，而吊销条目按新值提前回收，可能提前"复活"——调小后等旧 token 自然过期再依赖吊销 |
 | `RTP_ALLOW_DEV_JWT_SECRET` | `false` | 演示场景显式放行出厂密钥（debug 构建隐式放行、仅告警） |
@@ -164,8 +165,8 @@ rtemp/
 
 ### 加页面（前端）
 
-1. `pages/` 下新建组件；
-2. `router/index.tsx` 的布局子路由注册 path；
+1. `pages/` 下新建组件（默认导出）；
+2. `router/index.tsx` 的布局子路由注册 path——布局子路由统一走 `lazy(() => import(...))` 做路由级分包（首屏不下发该页的 antd 组件），Suspense 兜底已在 `BasicLayout` 的 `<Outlet />` 上；`/login` 与 `*` 保持静态导入（首屏/兜底不该多一次往返）。
 3. `router/BasicLayout.tsx` 的 `items` 加菜单项，需要角色门槛的用 `allows(roles, "admin")` 控制显隐；
 4. 按钮级权限包 `<Auth roles={["admin"]}>`。
 
@@ -212,11 +213,18 @@ RTP_JWT_SECRET=<强随机> ./target/release/rtemp-server
 
 单二进制即整站：`http://<host>:8080` 同时提供页面与 API，无跨域问题（此时 `RTP_CORS_ORIGINS` 可留空）。`RTP_STATIC_DIR` 指到别处的产物目录亦可。
 
+静态产物响应头由后端直接给好，不必再配 nginx：
+
+- **压缩**：最外层 `CompressionLayer`（gzip + brotli，级别 4）。实测整站首屏 12 个文件传输 351 kB（原文 ~1 MB）；级别不用各算法默认值（br 默认 11）是因为 300 kB 的 react chunk 压一次要 ~100ms CPU/请求。小响应由 tower-http 默认谓词跳过。
+- **缓存**：`/assets/*`（文件名带内容 hash）→ `public, max-age=31536000, immutable`；`index.html` 与 SPA 兜底路由 → `no-cache`（每次校验 ETag）。**这条是分包的前提**：index.html 若被缓存，部署后浏览器仍引用旧 hash 的 chunk，直接 404。
+- 前面真有 CDN/nginx 时，可改为构建期预压缩（`vite-plugin-compression` 出 `.br`/`.gz` + tower-http `precompressed` 特性），省掉每请求现压。
+
 生产检查单：
 
 - [ ] `RTP_JWT_SECRET` 已换强随机值
 - [ ] 种子账号 admin 密码已改（登录后可直接改密）
 - [ ] `RUST_LOG=rtemp_server=info` 降噪
+- [ ] `RTP_DB_MAX_CONNECTIONS` 按实例数与 PG `max_connections` 核算（§3.1）
 
 ## 7. 测试
 

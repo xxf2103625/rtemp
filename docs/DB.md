@@ -11,7 +11,7 @@
 
 ```
 读 config/default.yaml（runtime + biz 两段默认值，RTP_* env 覆盖 runtime）
-  → 连接池(PgPool, max 10) → sqlx::migrate!() → 用户种子(幂等)
+  → 连接池(PgPool, max_connections 取 runtime.db_max_connections) → sqlx::migrate!() → 用户种子(幂等)
   → 业务配置加载：缺行按 YAML biz 段补插(见 §4) → 挂路由
 ```
 
@@ -44,7 +44,7 @@ create table users (
 - `roles text[]`：角色是枚举不是表，数组列 + `<@` CHECK 做库级兜底，应用层 `Role::parse` 仍是唯一校验入口。改角色枚举时 CHECK 里的取值域要同步迁移（0002 起用 `add constraint` 重建）。
 - 唯一约束兜底并发创建：sqlx 捕获 `23505` → `40900 用户名已存在`（替代内存版的先查后插）。
 - 分页排序按 `created_at desc, id desc`（id 做 tiebreaker 保证翻页稳定，两实现一致）。
-- 骨架数据量小，不建额外索引；`username` 唯一约束自带 btree。
+- 索引只有两个：`username` 唯一约束自带 btree；`users_created_at_idx (created_at desc, id desc)`（0004）服务分页排序——缺它时 20 万行实测 `Sort Method: external merge  Disk: 2544kB`（排序落盘、深翻页 51ms），建后走 index scan。其余一律不预建，等真实慢查询出现再加。
 
 ```sql
 create table biz_config (
@@ -110,13 +110,14 @@ psql -d postgres -c "create role rtemp login password 'rtemp123' createdb" \
 - 业务配置的 env 覆盖层——已删除；YAML 只供默认值（缺行时），运行期唯一编辑入口是 UI。
 - roles/permissions 表、动态角色——AUTH.md 既定代码级枚举。
 - 软删除、乐观锁——后台模版单管理员写路径，唯一约束 + 整段 upsert 足够。
-- 连接池调优、读写分离——参数写死默认值，留 env 钩子即可。
+- 读写分离、多库路由——单实例单库假设不变；池上限已可配（`runtime.db_max_connections` + `RTP_DB_MAX_CONNECTIONS`），其余参数（acquire_timeout 5s）仍取默认值。
 
 ## 9. 审计日志（opt-in，0003_audit_log.sql）
 
 不是全局拦截：**只有显式挂了 `audit_layer` 的接口才写审计**。在 `api/mod.rs` 给某个 MethodRouter 加 `.layer(audit_layer)` 即开启，去掉即关——默认不审计任何接口，按需手动加。
 
 - 表 `audit_log`：`actor_id`（FK users `on delete set null`）+ `actor_username`（操作人快照，删号后日志仍可读）、`method`、`path`（路由路径，nest 已剥 `/api` 前缀）、`status`（HTTP 状态码）、`latency_ms`、`ip`。索引 `(created_at desc, id desc)` 供倒序翻页。
+- **写入是 fire-and-forget**：响应算完后 `tokio::spawn` 插入，不占客户端等待时间（实测本地 ~2ms，跨网络按 RTT 放大）。代价是进程被强杀/优雅停机时未完成的写入可能丢最后几条——审计本就低频，换每请求少一次 RTT 值。要"零丢失"就把 `audit_layer` 里的 spawn 改回 `await`。
 - 记录点 `api/audit.rs::audit_layer`：响应返回后写一条，**失败请求也记**（审计看"谁试过什么"，不只成功）；写失败只 warn，绝不影响业务响应。
 - 层序：`audit_layer` 必须挂在 `auth_layer` 之内（读 `AuthUser` 扩展位）；对具体接口 `put(h).layer(audit_layer)` 天然满足（route 层比 nest 的 auth 更靠内）。
 - 模版默认给三个示例：`PUT /biz-config`、`DELETE /users/{id}`、`PUT /auth/password`；按需在 `api/mod.rs` 增删。

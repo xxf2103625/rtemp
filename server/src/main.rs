@@ -35,7 +35,7 @@ async fn main() {
     #[cfg(not(feature = "memory-store"))]
     let (users, biz_store, biz, audit) = {
         let pool = sqlx::postgres::PgPoolOptions::new()
-            .max_connections(10)
+            .max_connections(config.db_max_connections)
             .acquire_timeout(std::time::Duration::from_secs(5))
             .connect(&config.database_url)
             .await

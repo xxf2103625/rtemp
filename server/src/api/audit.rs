@@ -45,9 +45,15 @@ pub async fn audit_layer(State(state): State<AppState>, req: Request, next: Next
         latency_ms: start.elapsed().as_millis() as i64,
         ip,
     };
-    if let Err(e) = state.audit.record(rec).await {
-        tracing::warn!(error = %e, "审计写入失败");
-    }
+    // 响应已经算完，审计插入不再占客户端等待时间（实测本地 ~2ms，跨网络按 RTT 放大）。
+    // 代价：进程被强杀时可能丢最后几条审计；SIGTERM 优雅停机时未完成的写入会随
+    // 任务 abort 丢弃（docs/USAGE.md §6）。审计本就低频挂载，丢几条优于每请求多等一次 RTT。
+    let audit = state.audit.clone();
+    tokio::spawn(async move {
+        if let Err(e) = audit.record(rec).await {
+            tracing::warn!(error = %e, "审计写入失败");
+        }
+    });
     res
 }
 
