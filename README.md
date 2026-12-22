@@ -9,6 +9,7 @@ Rust (axum + sqlx + PostgreSQL) + React (antd) 后台管理模版。角色权限
 - [docs/API.md](docs/API.md) — 接口契约
 - [docs/AUTH.md](docs/AUTH.md) — role 权限抽象设计
 - [docs/DB.md](docs/DB.md) — 数据库设计（users + biz_config，业务配置落库）
+- [docs/TODO.md](docs/TODO.md) — 待办（下一件事：日志双通道 + 级别分设 + 文件滚动）
 
 ## 环境
 
