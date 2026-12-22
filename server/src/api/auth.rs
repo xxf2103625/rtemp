@@ -84,17 +84,40 @@ pub async fn me(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
 ) -> AppResult<Resp<serde_json::Value>> {
-    // token 有效但账号已被删除 → 视为失效
+    // token 有效但账号已被删除/停用 → 视为失效。
+    // 鉴权中间件刻意不查库（每请求一次 DB 读不值当）：停用/删除的生效点
+    // = 登录 + 本接口（前端路由守卫每次会话刷新必打），见 docs/AUTH.md §3。
     let rec = state
         .users
         .find_by_id(user.id)
         .await?
         .ok_or_else(|| AppError::Unauthorized(TOKEN_EXPIRED.to_string()))?;
+    if rec.status == 0 {
+        return Err(AppError::Unauthorized("账号已停用，请联系管理员".to_string()));
+    }
     ok(UserMe::from(&rec))
+}
+
+/// GET /api/auth/policy（任意登录态）：登录后可见的业务策略镜像——
+/// 密码规则、分页默认值。前端表单据此渲染，不再硬编码（docs/API.md）。
+pub async fn policy(
+    State(state): State<AppState>,
+) -> AppResult<Resp<serde_json::Value>> {
+    let biz = state.biz.read();
+    ok(serde_json::json!({
+        "password": { "min_len": biz.password.min_len, "max_len": biz.password.max_len },
+        "pagination": {
+            "default_size": biz.pagination.default_size,
+            "max_size": biz.pagination.max_size,
+        },
+    }))
 }
 
 #[derive(Debug, Deserialize, Validate)]
 pub struct ChangePasswordIn {
+    /// 必须验旧口令：否则一次 token 泄漏即可静默改密完成永久接管
+    #[validate(length(min = 1, message = "请输入旧密码"))]
+    pub old_password: String,
     /// 长度统一走 biz.check_password（业务共享配置）
     pub password: String,
 }
@@ -108,7 +131,15 @@ pub async fn change_password(
 ) -> AppResult<Resp<serde_json::Value>> {
     body.validate()?;
     state.biz.read().check_password(&body.password)?;
-    // 账号在 token 有效期内被删除 → 写不进去，如实报 401，不得假报成功
+    // 账号在 token 有效期内被删除 → 如实报 401，不得假报成功
+    let rec = state
+        .users
+        .find_by_id(user.id)
+        .await?
+        .ok_or_else(|| AppError::Unauthorized(TOKEN_EXPIRED.to_string()))?;
+    if !crate::repo::verify_password(&body.old_password, &rec.password_hash) {
+        return Err(AppError::BadRequest("旧密码不正确".to_string()));
+    }
     if !state
         .users
         .update_password(user.id, &crate::repo::hash_password(&body.password))

@@ -31,14 +31,15 @@ impl MemUserStore {
             ("admin", "admin123", "超级管理员", Role::SuperAdmin),
             ("viewer", "viewer123", "访客", Role::Viewer),
         ] {
+            let id = Uuid::new_v4();
             let rec = UserRec {
+                id,
                 username: username.into(),
                 nickname: nickname.into(),
                 password_hash: hash_password(password),
                 roles: vec![role],
                 ..new_rec()
             };
-            let id = Uuid::new_v4();
             let mut inner = store.inner.write().unwrap();
             inner.name_index.insert(rec.username.clone(), id);
             inner.by_id.insert(id, rec);

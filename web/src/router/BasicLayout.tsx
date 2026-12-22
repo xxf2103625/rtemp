@@ -8,6 +8,7 @@ import {
   UserOutlined,
 } from "@ant-design/icons";
 import { Outlet, useLocation, useNavigate } from "react-router";
+import { useSite, useSiteTitle } from "../api/biz";
 import { allows } from "../auth/role";
 import ChangePasswordModal from "../components/ChangePasswordModal";
 import ThemeToggle from "../components/ThemeToggle";
@@ -23,6 +24,8 @@ export default function BasicLayout() {
   const mode = useTheme((s) => s.mode);
   const siderTheme = mode === "dark" ? "dark" : "light";
   const [pwdOpen, setPwdOpen] = useState(false);
+  const { data: site } = useSite();
+  useSiteTitle(site?.name, "rtemp 后台管理");
 
   const roles = user?.roles ?? [];
   const canAdmin = allows(roles, "admin");
@@ -69,8 +72,10 @@ export default function BasicLayout() {
             fontSize: 16,
           }}
         >
-          <span className="app-logo-mark">R</span>
-          rtemp 后台
+          <span className="app-logo-mark">
+            {(site?.short_name ?? "R").slice(0, 1).toUpperCase()}
+          </span>
+          {site?.short_name ?? "rtemp 后台"}
         </div>
         <Menu
           theme={siderTheme}

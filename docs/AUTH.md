@@ -71,16 +71,20 @@ impl AuthUser {
 ## 3. 提取器与中间件
 
 ```rust
-// src/auth/extract.rs —— 从 Authorization: Bearer 解析并验签
+// src/auth/guard.rs —— 从 Authorization: Bearer 解析并验签
 pub struct AuthUser { pub id: Uuid, pub username: String, pub roles: Vec<Role> }
 
-impl FromRequestParts<AppState> for AuthUser {
-    // 缺失/验签失败/过期 → AppError::Unauthorized(40100)
-    // roles 反序列化为 Vec<Role>，未知角色码视为 token 失效 → 40100
-}
+// 解析只活在中间件里（私有 auth_from_parts），AuthUser 不实现 FromRequestParts：
+// 否则 handler 直接以 AuthUser 作提取器会认证成功却跳过 RequiredRole 判定。
+// 缺失/验签失败/过期 → AppError::Unauthorized(40100)
+// roles 反序列化为 Vec<Role>，未知角色码视为 token 失效 → 40100
 ```
 
-角色编入 JWT claims（`sub` + `roles`），鉴权全程无 DB；角色变更需重新登录生效——模版接受此权衡。
+角色编入 JWT claims（`sub` + `roles`），鉴权全程无 DB——每请求一次 DB 读对模版不值当，接受此权衡。代价与出口：
+
+- **角色变更**：需重新登录生效（token 里的 roles 是快照）。
+- **停用/删除账号**：token 到期前仍验签通过，但 `/auth/me`（前端路由守卫每次会话刷新必打）查库并校验 `status`，停用即 40100 踢回登录页。故停用/删除的生效点 = 登录 + `/auth/me`，非"实时全接口"。
+- 需要"改密/停用即刻吊销全部 token"时，加 `users.token_version` 列、验签后比对 `iat`（模版未做）。
 
 路由级要求用扩展位声明，全局只挂一个鉴权中间件：
 
@@ -143,3 +147,4 @@ export const allows = (roles: RoleCode[], required: RoleCode) =>
 - `Role::parse` 与 serde 双向：未知码必须失败。
 - `allows` 边界：空集合、同 rank、跨 rank、super 恒真。
 - 中间件：无头 401 / 坏签名 401 / 过期 401 / 角色不足 403 / 通过时 handler 能取到 `AuthUser`。
+- 以上已由 `api/mod.rs` 的 `http_tests`（内存仓储 + `Router::oneshot`）落地：含"层序写反则 viewer 打 admin 路由会变 200"这条回归钉死、未知角色码 token → 401、停用账号 `/auth/me` → 401、本人改密必须验旧口令。

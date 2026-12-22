@@ -83,6 +83,12 @@ impl BizConfig {
         if !(1..=32).contains(&clen(&self.site.short_name)) {
             return Err(AppError::BadRequest("站点简称需 1-32 位".into()));
         }
+        // 品牌串会进 <title> 等 HTML 上下文（前端 React 转义渲染），控制字符一律拒
+        if self.site.name.chars().any(|c| c.is_control())
+            || self.site.short_name.chars().any(|c| c.is_control())
+        {
+            return Err(AppError::BadRequest("站点名称不能包含控制字符".into()));
+        }
         if self.pagination.default_size < 1 {
             return Err(AppError::BadRequest("默认每页条数至少为 1".into()));
         }

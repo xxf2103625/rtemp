@@ -34,6 +34,7 @@ pub fn router(state: AppState) -> Router {
     let plain_authed = Router::new()
         .route("/auth/logout", post(auth::logout))
         .route("/auth/me", get(auth::me))
+        .route("/auth/policy", get(auth::policy))
         .route(
             "/auth/password",
             axum::routing::put(auth::change_password),
@@ -60,6 +61,7 @@ pub fn router(state: AppState) -> Router {
 
     let app = Router::new()
         .route("/api/health", get(health::health))
+        .route("/api/site", get(health::site))
         .route("/api/auth/login", post(auth::login))
         .nest("/api", authed)
         .layer(cors_layer(&state))
@@ -97,6 +99,272 @@ async fn api_404_no_spa(uri: axum::http::Uri) -> Response {
         api_not_found().await
     } else {
         (StatusCode::NOT_FOUND, "static dir missing, serving API only").into_response()
+    }
+}
+
+#[cfg(test)]
+mod http_tests {
+    use super::router;
+    use crate::auth::jwt;
+    use crate::auth::Role;
+    use crate::biz_config::SharedBiz;
+    use crate::config::Config;
+    use crate::repo::memory::{MemBizStore, MemUserStore};
+    use crate::repo::{BizStore, UserRepo};
+    use crate::state::AppState;
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+
+    /// 内存仓储搭全量路由：钉死中间件层序、信封契约、跨资源约束（docs/AUTH.md §5）
+    async fn app() -> (axum::Router, AppState) {
+        let (config, biz_defaults) = Config::load().unwrap();
+        let users: std::sync::Arc<dyn UserRepo> = std::sync::Arc::new(MemUserStore::seed());
+        let biz_store: std::sync::Arc<dyn BizStore> = std::sync::Arc::new(MemBizStore);
+        let biz = biz_store.load(&biz_defaults).await.unwrap();
+        let state = AppState::new(config, SharedBiz::new(biz), users, biz_store);
+        let app = router(state.clone());
+        (app, state)
+    }
+
+    async fn token_for(state: &AppState, username: &str) -> String {
+        let rec = state
+            .users
+            .find_by_username(username)
+            .await
+            .unwrap()
+            .expect("种子账号存在");
+        jwt::issue(
+            &state.config.jwt_secret,
+            state.config.jwt_expires_secs,
+            rec.id,
+            &rec.username,
+            &rec.roles,
+        )
+        .unwrap()
+        .0
+    }
+
+    async fn body_json(app: &axum::Router, req: Request<Body>) -> (StatusCode, serde_json::Value) {
+        let resp = app.clone().oneshot(req).await.unwrap();
+        let status = resp.status();
+        let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+        (status, serde_json::from_slice(&bytes).unwrap())
+    }
+
+    #[tokio::test]
+    async fn no_token_is_401_envelope() {
+        let (app, _) = app().await;
+        let (status, json) = body_json(
+            &app,
+            Request::builder()
+                .uri("/api/users")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(json["code"], 40100);
+    }
+
+    #[tokio::test]
+    async fn bad_signature_is_401_envelope() {
+        let (app, state) = app().await;
+        let mut t = token_for(&state, "admin").await;
+        t.pop(); // 破坏签名
+        let (status, json) = body_json(
+            &app,
+            Request::builder()
+                .uri("/api/users")
+                .header("authorization", format!("Bearer {t}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(json["code"], 40100);
+    }
+
+    /// 层序回归钉死：required_role 在 auth 外层，viewer 打 admin 路由必须 403
+    /// （若层序写反，RequiredRole 扩展位读不到，这里会变成 200）
+    #[tokio::test]
+    async fn viewer_on_admin_route_is_403() {
+        let (app, state) = app().await;
+        let t = token_for(&state, "viewer").await;
+        let (status, json) = body_json(
+            &app,
+            Request::builder()
+                .uri("/api/users")
+                .header("authorization", format!("Bearer {t}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(json["code"], 40300);
+    }
+
+    #[tokio::test]
+    async fn admin_passes_and_me_roundtrips() {
+        let (app, state) = app().await;
+        let t = token_for(&state, "admin").await;
+        let (status, json) = body_json(
+            &app,
+            Request::builder()
+                .uri("/api/auth/me")
+                .header("authorization", format!("Bearer {t}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(json["code"], 0);
+        assert_eq!(json["data"]["username"], "admin");
+    }
+
+    /// 停用账号：token 仍验签通过（中间件不查库是设计取舍），
+    /// 但 /auth/me 必须 40100 把前端踢回登录页
+    #[tokio::test]
+    async fn disabled_user_me_is_401() {
+        let (app, state) = app().await;
+        let t = token_for(&state, "viewer").await;
+        let rec = state.users.find_by_username("viewer").await.unwrap().unwrap();
+        state
+            .users
+            .update_profile(rec.id, "访客", &[Role::Viewer], 0)
+            .await
+            .unwrap();
+        let (status, json) = body_json(
+            &app,
+            Request::builder()
+                .uri("/api/auth/me")
+                .header("authorization", format!("Bearer {t}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(json["code"], 40100);
+        assert_eq!(json["msg"], "账号已停用，请联系管理员");
+    }
+
+    #[tokio::test]
+    async fn unknown_api_path_is_40400_envelope() {
+        let (app, _) = app().await;
+        let (status, json) = body_json(
+            &app,
+            Request::builder()
+                .uri("/api/typo")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(json["code"], 40400);
+    }
+
+    #[tokio::test]
+    async fn bad_json_and_query_are_enveloped() {
+        let (app, state) = app().await;
+        let (status, json) = body_json(
+            &app,
+            Request::builder()
+                .method("POST")
+                .uri("/api/auth/login")
+                .header("content-type", "application/json")
+                .body(Body::from("{oops"))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(json["code"], 40000);
+
+        let t = token_for(&state, "admin").await;
+        let (status, json) = body_json(
+            &app,
+            Request::builder()
+                .uri("/api/users?page=abc")
+                .header("authorization", format!("Bearer {t}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(json["code"], 40000);
+    }
+
+    /// 未知角色码的 token 视为失效（claims 反序列化失败 → 401，不是 500）
+    #[tokio::test]
+    async fn unknown_role_token_is_401() {
+        let (app, state) = app().await;
+        // roles 里塞未知码：Claims 反序列化失败 → 401（不是 500）
+        #[derive(serde::Serialize)]
+        struct Raw {
+            sub: String,
+            username: String,
+            roles: Vec<String>,
+            exp: i64,
+            iat: i64,
+        }
+        let raw = Raw {
+            sub: uuid::Uuid::new_v4().to_string(),
+            username: "ghost".into(),
+            roles: vec!["wizard".into()],
+            exp: chrono::Utc::now().timestamp() + 60,
+            iat: chrono::Utc::now().timestamp(),
+        };
+        let header = jsonwebtoken::Header::new(jsonwebtoken::Algorithm::HS256);
+        let key = jsonwebtoken::EncodingKey::from_secret(state.config.jwt_secret.as_bytes())
+            .unwrap();
+        let token = jsonwebtoken::encode(&header, &raw, &key).unwrap();
+        let (status, json) = body_json(
+            &app,
+            Request::builder()
+                .uri("/api/auth/me")
+                .header("authorization", format!("Bearer {token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(json["code"], 40100);
+    }
+
+    /// 本人改密：旧密码必须正确；改后旧 token 仍可用（无状态设计），
+    /// 但新密码可登录、旧密码 40000
+    #[tokio::test]
+    async fn change_password_requires_old() {
+        let (app, state) = app().await;
+        let t = token_for(&state, "viewer").await;
+        let (status, json) = body_json(
+            &app,
+            Request::builder()
+                .method("PUT")
+                .uri("/api/auth/password")
+                .header("authorization", format!("Bearer {t}"))
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"old_password":"wrong","password":"newpass123"}"#))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(json["msg"], "旧密码不正确");
+
+        let (status, json) = body_json(
+            &app,
+            Request::builder()
+                .method("PUT")
+                .uri("/api/auth/password")
+                .header("authorization", format!("Bearer {t}"))
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"old_password":"viewer123","password":"newpass123"}"#))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(json["code"], 0);
+        assert!(state.users.verify_login("viewer", "newpass123").await.unwrap().is_some());
     }
 }
 

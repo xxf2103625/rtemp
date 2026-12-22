@@ -60,3 +60,15 @@ export interface RoleItem {
 export interface DashboardSummary {
   user_total: number;
 }
+
+/** GET /api/site 返回（公开品牌信息） */
+export interface SiteInfo {
+  name: string;
+  short_name: string;
+}
+
+/** GET /api/auth/policy 返回（密码策略 + 分页默认值镜像） */
+export interface Policy {
+  password: { min_len: number; max_len: number };
+  pagination: { default_size: number; max_size: number };
+}

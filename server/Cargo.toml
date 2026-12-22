@@ -28,3 +28,6 @@ async-trait = "0.1"
 serde_yaml_ng = "0.10"
 dotenvy = "0.15.7"
 mimalloc = "0.1.52"
+
+[dev-dependencies]
+http-body-util = "0.1"

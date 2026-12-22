@@ -16,7 +16,7 @@
 | --- | --- | --- |
 | 0 | 200 | 成功 |
 | 40000 | 400 | 参数校验失败（msg 为首条中文错误描述） |
-| 40100 | 401 | 未认证：token 缺失 / 无效 / 过期 |
+| 40100 | 401 | 未认证：token 缺失 / 无效 / 过期 / 账号停用（`/auth/me` 查库时检查） |
 | 40300 | 403 | 角色权限不足 / 账号停用（登录时检查） |
 | 40400 | 404 | 资源不存在 |
 | 40900 | 409 | 冲突（如用户名已存在） |
@@ -87,6 +87,10 @@ interface UserRow {      // 列表行，比 UserMe 多状态、少头像
 
 存活探针。→ `data: { "status": "ok", "version": "0.1.0", "name": "rtemp 后台管理" }`（`name` 取业务共享配置 `site.name`）
 
+#### GET /api/site
+
+公开品牌信息，登录页与页面标题消费（业务配置对未登录用户的唯一出口，纯文本、前端 React 转义渲染）。→ `data: { "name": "rtemp 后台管理", "short_name": "rtemp" }`
+
 #### POST /api/auth/login
 
 ```json
@@ -109,15 +113,22 @@ interface UserRow {      // 列表行，比 UserMe 多状态、少头像
 
 当前用户信息，前端启动时调用以恢复会话。→ `data: UserMe`
 
+- 账号已删除或停用（status=0）→ 40100。鉴权中间件不查库（[AUTH.md](AUTH.md) §3），本接口是停用/删除对已签发 token 的主要生效点。
+
+#### GET /api/auth/policy
+
+密码策略与分页默认值镜像（任意登录态），前端表单据此渲染、不再硬编码。
+→ `data: { "password": { "min_len": 6, "max_len": 64 }, "pagination": { "default_size": 20, "max_size": 100 } }`
+
 #### PUT /api/auth/password
 
 本人修改密码，用户 id 取自 token，任意登录态可用（低角色用户够不到 `/users/{id}/password` 的 admin 路由组，故独立成接口）。
 
 ```json
-{ "password": "newpass456" }
+{ "old_password": "oldpass123", "password": "newpass456" }
 ```
 
-→ `data: null`。成功后前端应清会话跳登录（JWT 无状态，旧 token 自然过期）。
+→ `data: null`。必须提供正确的 `old_password`（否则 40000 `旧密码不正确`）——否则一次 token 泄漏即可静默改密。成功后前端应清会话跳登录（JWT 无状态，旧 token 自然过期，模版不做即时吊销，见 [AUTH.md](AUTH.md) §3）。
 
 ### 元信息（任意登录态）
 

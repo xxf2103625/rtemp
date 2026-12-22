@@ -205,8 +205,15 @@ impl UserRepo for PgUserStore {
     }
 }
 
-/// 种子账号（docs/DB.md §5）：argon2 哈希进程内计算，幂等可重复执行。
+/// 种子账号（docs/DB.md §5）：argon2 哈希进程内计算。
+/// 仅空表写入：删掉的种子账号重启不复活；`on conflict` 只兜多实例首启竞态。
 pub async fn seed_users(pool: &PgPool) -> AppResult<()> {
+    let n: i64 = sqlx::query_scalar("select count(*) from users")
+        .fetch_one(pool)
+        .await?;
+    if n > 0 {
+        return Ok(());
+    }
     for (username, password, nickname, role) in [
         ("admin", "admin123", "超级管理员", "super_admin"),
         ("viewer", "viewer123", "访客", "viewer"),
@@ -347,9 +354,23 @@ mod pg_tests {
     #[ignore]
     async fn user_repo_roundtrip() {
         let pool = test_pool().await;
-        seed_users(&pool).await.unwrap();
-        seed_users(&pool).await.unwrap(); // 幂等
         let repo = PgUserStore::new(pool.clone());
+
+        // 种子仅空表写入（回归：删掉的种子账号重启不复活）
+        sqlx::query("delete from users").execute(&pool).await.unwrap();
+        seed_users(&pool).await.unwrap();
+        seed_users(&pool).await.unwrap(); // 二次调用表非空，跳过即可
+        sqlx::query("delete from users where username = 'viewer'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        seed_users(&pool).await.unwrap();
+        assert!(
+            repo.find_by_username("viewer").await.unwrap().is_none(),
+            "非空表 seed 必须跳过，不得复活已删种子账号"
+        );
+        sqlx::query("delete from users").execute(&pool).await.unwrap();
+        seed_users(&pool).await.unwrap(); // 还原种子账号供开发库使用
 
         assert!(repo.verify_login("admin", "admin123").await.unwrap().is_some());
         assert!(repo.verify_login("admin", "bad").await.unwrap().is_none());

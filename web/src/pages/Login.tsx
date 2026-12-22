@@ -1,5 +1,6 @@
 import { Button, Card, Form, Input, Typography } from "antd";
 import { useNavigate, useSearchParams } from "react-router";
+import { useSite, useSiteTitle } from "../api/biz";
 import { login } from "../store/auth";
 import ThemeToggle from "../components/ThemeToggle";
 
@@ -13,6 +14,8 @@ export default function Login() {
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const redirect = params.get("redirect");
+  const { data: site } = useSite();
+  useSiteTitle(site?.name, "rtemp 后台管理");
 
   const onFinish = async ({ username, password }: LoginForm) => {
     try {
@@ -34,10 +37,10 @@ export default function Login() {
       <Card className="login-card" style={{ width: 380 }} variant="borderless">
         <div style={{ textAlign: "center", marginBottom: 28 }}>
           <span className="app-logo-mark" style={{ width: 44, height: 44, fontSize: 22, borderRadius: 12 }}>
-            R
+            {(site?.short_name ?? "R").slice(0, 1).toUpperCase()}
           </span>
           <Typography.Title level={3} style={{ margin: "12px 0 4px" }}>
-            rtemp 后台管理
+            {site?.name ?? "rtemp 后台管理"}
           </Typography.Title>
           <Typography.Text type="secondary">Rust + React 后台管理模版</Typography.Text>
         </div>
@@ -64,12 +67,15 @@ export default function Login() {
           </Form.Item>
         </Form>
 
-        <Typography.Paragraph
-          type="secondary"
-          style={{ textAlign: "center", fontSize: 12, marginBottom: 0 }}
-        >
-          演示账号：admin / admin123 · viewer / viewer123
-        </Typography.Paragraph>
+        {/* 演示口令是公开的，生产构建不展示（USAGE.md §6 部署检查单） */}
+        {import.meta.env.DEV && (
+          <Typography.Paragraph
+            type="secondary"
+            style={{ textAlign: "center", fontSize: 12, marginBottom: 0 }}
+          >
+            演示账号：admin / admin123 · viewer / viewer123
+          </Typography.Paragraph>
+        )}
       </Card>
 
       <Typography.Text

@@ -16,6 +16,7 @@ import {
 import { PlusOutlined, SearchOutlined } from "@ant-design/icons";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import dayjs from "dayjs";
+import { passwordRules, usePolicy } from "../../api/biz";
 import { api } from "../../api/http";
 import type { PageData, RoleCode, RoleItem, UserRow } from "../../api/types";
 import { allows } from "../../auth/role";
@@ -42,10 +43,20 @@ export default function Users() {
   const me = useAuth((s) => s.user);
   const isSuper = allows(me?.roles ?? [], "super_admin");
 
+  const { data: policy } = usePolicy();
+  const pwdRules = passwordRules(policy);
+  const pwdHint = `${policy?.password.min_len ?? 6}–${policy?.password.max_len ?? 64} 位`;
+
   const [page, setPage] = useState(1);
-  const [size, setSize] = useState(20);
+  const [size, setSize] = useState(policy?.pagination.default_size ?? 20);
+  const [sizeTouched, setSizeTouched] = useState(false);
   const [keywordInput, setKeywordInput] = useState("");
   const [keyword, setKeyword] = useState("");
+
+  // 业务配置的分页默认值到位后同步一次；用户手动改过 pageSize 则不再覆盖
+  useEffect(() => {
+    if (policy && !sizeTouched) setSize(policy.pagination.default_size);
+  }, [policy, sizeTouched]);
 
   // 编辑弹窗：editing 为 null 表示新建
   const [modalOpen, setModalOpen] = useState(false);
@@ -266,6 +277,7 @@ export default function Users() {
           onChange: (p, s) => {
             setPage(p);
             setSize(s);
+            setSizeTouched(true);
           },
         }}
       />
@@ -301,12 +313,9 @@ export default function Users() {
             <Form.Item
               name="password"
               label="密码"
-              rules={[
-                { required: true, message: "请输入密码" },
-                { min: 6, max: 64, message: "6–64 位" },
-              ]}
+              rules={[{ required: true, message: "请输入密码" }, pwdRules[1]]}
             >
-              <Input.Password placeholder="6–64 位" autoComplete="new-password" />
+              <Input.Password placeholder={pwdHint} autoComplete="new-password" />
             </Form.Item>
           )}
           <Form.Item
@@ -360,12 +369,9 @@ export default function Users() {
           <Form.Item
             name="password"
             label="新密码"
-            rules={[
-              { required: true, message: "请输入新密码" },
-              { min: 6, max: 64, message: "6–64 位" },
-            ]}
+            rules={[{ required: true, message: "请输入新密码" }, pwdRules[1]]}
           >
-            <Input.Password placeholder="6–64 位" autoComplete="new-password" />
+            <Input.Password placeholder={pwdHint} autoComplete="new-password" />
           </Form.Item>
         </Form>
       </Modal>

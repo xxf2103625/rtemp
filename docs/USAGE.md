@@ -43,7 +43,7 @@ cd web && pnpm install && pnpm dev
 | admin | admin123 | super_admin | 全部功能 |
 | viewer | viewer123 | viewer | 仅仪表盘（看不到系统管理菜单，直连用户管理接口返回 403） |
 
-> 种子账号在每次启动时幂等写入（`insert ... on conflict do nothing`）：删掉的种子账号重启会回来，改过的不会被动。用户数据落库，重启不丢。
+> 种子账号仅在 `users` 表为空时写入（首启/重建库）：删掉的种子账号重启**不会**复活，改过的也不会被动。用户数据落库，重启不丢。生产部署后建议删掉或改掉 admin/viewer（登录页演示口令横幅已改为仅 dev 构建显示）。
 
 ## 2. 项目结构
 
@@ -62,12 +62,13 @@ rtemp/
 │   │   ├── jwt.rs         # Claims：sub + username + roles + exp
 │   │   └── guard.rs       # AuthUser 提取器、required_role layer、auth_middleware
 │   ├── repo/              # mod: UserRepo/BizStore trait；pg: sqlx 实现；memory: 无库实现
-│   └── api/               # health / auth / meta / users / biz_config + 路由组装
+│   ├── extract.rs         # Json/Query 提取器包装：rejection 归一化进信封
+│   └── api/               # health / auth / meta / users / biz_config + 路由组装 + HTTP 层测试
 ├── server/config/
 │   └── default.yaml       # 唯一默认值入口：runtime + biz 两段
-├── server/migrations/     # 0001_init.sql：只建表，不放种子
+├── server/migrations/     # 0001 建表（不放种子）、0002 updated_by FK set null
 ├── web/src/
-│   ├── api/               # types.ts 契约类型、http.ts axios 信封拦截
+│   ├── api/               # types.ts 契约类型、http.ts axios 信封拦截、biz.ts 策略/品牌消费
 │   ├── auth/role.ts       # RoleCode / ROLE_RANK / allows ——后端枚举的前端镜像
 │   ├── store/             # auth.ts（token+user，persist）、theme.ts（明暗，persist）
 │   ├── components/        # Auth（按钮级权限）、ThemeToggle、ChangePasswordModal

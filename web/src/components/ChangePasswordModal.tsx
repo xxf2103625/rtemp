@@ -2,9 +2,11 @@ import { useState } from "react";
 import { App, Form, Input, Modal } from "antd";
 import { useNavigate } from "react-router";
 import { api } from "../api/http";
+import { passwordRules, usePolicy } from "../api/biz";
 import { logout } from "../store/auth";
 
 interface PwdForm {
+  old_password: string;
   password: string;
   confirm: string;
 }
@@ -21,11 +23,14 @@ export default function ChangePasswordModal({
   const navigate = useNavigate();
   const [form] = Form.useForm<PwdForm>();
   const [submitting, setSubmitting] = useState(false);
+  const { data: policy } = usePolicy();
+  const rules = passwordRules(policy);
+  const hint = `${policy?.password.min_len ?? 6}–${policy?.password.max_len ?? 64} 位`;
 
-  const onFinish = async ({ password }: PwdForm) => {
+  const onFinish = async ({ old_password, password }: PwdForm) => {
     setSubmitting(true);
     try {
-      await api.put<null>("/auth/password", { password });
+      await api.put<null>("/auth/password", { old_password, password });
       message.success("密码已修改，请使用新密码重新登录");
       onClose();
       await logout();
@@ -57,14 +62,18 @@ export default function ChangePasswordModal({
         }}
       >
         <Form.Item
+          name="old_password"
+          label="旧密码"
+          rules={[{ required: true, message: "请输入旧密码" }]}
+        >
+          <Input.Password placeholder="当前密码" autoComplete="current-password" />
+        </Form.Item>
+        <Form.Item
           name="password"
           label="新密码"
-          rules={[
-            { required: true, message: "请输入新密码" },
-            { min: 6, max: 64, message: "6–64 位" },
-          ]}
+          rules={[{ required: true, message: "请输入新密码" }, rules[1]]}
         >
-          <Input.Password placeholder="6–64 位" autoComplete="new-password" />
+          <Input.Password placeholder={hint} autoComplete="new-password" />
         </Form.Item>
         <Form.Item
           name="confirm"
