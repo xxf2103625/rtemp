@@ -77,7 +77,7 @@ pub trait UserRepo: Send + Sync {
 
     /// 分页查询：keyword 模糊匹配 username/nickname；
     /// `exclude_super` 隐藏 super_admin 账号（非 super 不可见，docs/API.md）。
-    /// 排序 `created_at desc, id`（id 做 tiebreaker 保证翻页稳定）。
+    /// 排序 `created_at desc, id desc`（id 做 tiebreaker 保证翻页稳定，两实现一致）。
     async fn page(
         &self,
         keyword: &str,
@@ -91,15 +91,17 @@ pub trait UserRepo: Send + Sync {
     /// 用户名冲突 → 40900（DB 唯一约束 / 内存索引兜底）。
     async fn insert(&self, rec: UserRec) -> AppResult<Uuid>;
 
+    /// 返回是否命中行（false = 账号已不存在，调用方转 404/401，不得静默成功）。
     async fn update_profile(
         &self,
         id: Uuid,
         nickname: &str,
         roles: &[Role],
         status: i8,
-    ) -> AppResult<()>;
+    ) -> AppResult<bool>;
 
-    async fn update_password(&self, id: Uuid, password_hash: &str) -> AppResult<()>;
+    /// 返回是否命中行（false = 账号已不存在）。
+    async fn update_password(&self, id: Uuid, password_hash: &str) -> AppResult<bool>;
 
     async fn remove(&self, id: Uuid) -> AppResult<bool>;
 

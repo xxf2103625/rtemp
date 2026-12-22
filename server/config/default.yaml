@@ -11,6 +11,9 @@ runtime:
   database_url: postgres://rtemp:rtemp123@localhost:5432/rtemp
   jwt_secret: rtemp-dev-secret-change-me
   jwt_expires_secs: 86400
+  # 出厂密钥仅 debug 构建自动放行（告警）；release 构建必须换密钥，
+  # 或演示场景显式改 true。上线前置 false 并换 jwt_secret（docs/USAGE.md §6）。
+  allow_dev_jwt_secret: false
   cors_origins:
     - http://localhost:5173
   static_dir: ../web/dist

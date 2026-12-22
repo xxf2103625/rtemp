@@ -3,6 +3,7 @@ mod auth;
 mod biz_config;
 mod config;
 mod error;
+mod extract;
 mod repo;
 mod respond;
 mod state;

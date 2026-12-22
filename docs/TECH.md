@@ -51,11 +51,9 @@ Node.js 官方支持状态（2026-12，新发布节奏：每年 4 月一个大�
 | sqlx | 0.9.1 | PostgreSQL 驱动 + 迁移（runtime 查询，构建期不要求数据库在线） |
 | jsonwebtoken | 12.0.0 | JWT（HS256） |
 | argon2 | 0.6.0 | 密码哈希 |
-| axum-extra | 0.12.6 | `WithOptionalClaim` 等提取器辅助 |
 | validator | 0.21.0 | 入参校验 |
 | serde / serde_json | 1.0.230 | 序列化 |
 | tower-http | 0.7.1 | CORS、Trace、静态文件（生产托管前端产物） |
-| utoipa + swagger-ui | 6.0.0 | OpenAPI 文档 |
 | tracing / tracing-subscriber | 0.1.45 / 0.3.24 | 日志 |
 | dotenvy | 0.15.7 | `.env` 注入 `RTP_*` 覆盖项（默认值在 YAML，env 只做覆盖） |
 | serde_yaml_ng | 0.10 | `config/default.yaml` 解析（runtime + biz 默认值唯一入口；serde_yaml 官方后继） |
@@ -67,7 +65,8 @@ Node.js 官方支持状态（2026-12，新发布节奏：每年 4 月一个大�
 - 统一响应信封 `{ "code": 0, "msg": "ok", "data": ... }`，业务错误用非零 code + 对应 HTTP 状态码。
 - 分页响应 `data = { "list": [...], "total": n }`，入参 `page`（1 起）/ `size`。
 - SQL 采用运行时 `sqlx::query` + `Row` 映射，保证 clone 后 `cargo run` 即可跑；追求编译期校验可自行切换 `query!` + `sqlx prepare`。
-- 迁移用 `sqlx migrate`，文件在 `server/migrations/`，种子数据随迁移写入。
+- 迁移用 `sqlx migrate`，文件在 `server/migrations/`；迁移只建表不放种子（用户种子 Rust 启动期幂等写入、业务配置默认值按 YAML 缺行补插，见 DB.md §4/§5）。
+- 初始选型中的 `axum-extra`、`utoipa`+`swagger-ui`（OpenAPI 文档）未引入，接口契约以 docs/API.md 为准；引入时再回表登记。
 
 ## 前端
 

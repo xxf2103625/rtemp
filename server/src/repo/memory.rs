@@ -114,24 +114,30 @@ impl UserRepo for MemUserStore {
         nickname: &str,
         roles: &[Role],
         status: i8,
-    ) -> AppResult<()> {
+    ) -> AppResult<bool> {
         let mut inner = self.inner.write().unwrap();
-        if let Some(rec) = inner.by_id.get_mut(&id) {
-            rec.nickname = nickname.to_string();
-            rec.roles = roles.to_vec();
-            rec.status = status;
-            rec.updated_at = chrono::Utc::now();
+        match inner.by_id.get_mut(&id) {
+            Some(rec) => {
+                rec.nickname = nickname.to_string();
+                rec.roles = roles.to_vec();
+                rec.status = status;
+                rec.updated_at = chrono::Utc::now();
+                Ok(true)
+            }
+            None => Ok(false),
         }
-        Ok(())
     }
 
-    async fn update_password(&self, id: Uuid, password_hash: &str) -> AppResult<()> {
+    async fn update_password(&self, id: Uuid, password_hash: &str) -> AppResult<bool> {
         let mut inner = self.inner.write().unwrap();
-        if let Some(rec) = inner.by_id.get_mut(&id) {
-            rec.password_hash = password_hash.to_string();
-            rec.updated_at = chrono::Utc::now();
+        match inner.by_id.get_mut(&id) {
+            Some(rec) => {
+                rec.password_hash = password_hash.to_string();
+                rec.updated_at = chrono::Utc::now();
+                Ok(true)
+            }
+            None => Ok(false),
         }
-        Ok(())
     }
 
     async fn remove(&self, id: Uuid) -> AppResult<bool> {

@@ -1,5 +1,4 @@
 use axum::Extension;
-use axum::Json;
 use axum::extract::State;
 use serde::{Deserialize, Serialize};
 use validator::Validate;
@@ -8,6 +7,7 @@ use crate::auth::Role;
 use crate::auth::guard::AuthUser;
 use crate::auth::jwt;
 use crate::error::{AppError, AppResult};
+use crate::extract::{Json, Resp};
 use crate::repo::UserRec;
 use crate::respond::{ok, ok_empty};
 use crate::state::AppState;
@@ -50,7 +50,7 @@ const TOKEN_EXPIRED: &str = "登录已过期，请重新登录";
 pub async fn login(
     State(state): State<AppState>,
     Json(body): Json<LoginIn>,
-) -> AppResult<Json<serde_json::Value>> {
+) -> AppResult<Resp<serde_json::Value>> {
     body.validate()?;
     let rec = state
         .users
@@ -75,7 +75,7 @@ pub async fn login(
     }))
 }
 
-pub async fn logout(Extension(user): Extension<AuthUser>) -> AppResult<Json<serde_json::Value>> {
+pub async fn logout(Extension(user): Extension<AuthUser>) -> AppResult<Resp<serde_json::Value>> {
     tracing::info!(user = %user.username, "logout");
     ok_empty()
 }
@@ -83,7 +83,7 @@ pub async fn logout(Extension(user): Extension<AuthUser>) -> AppResult<Json<serd
 pub async fn me(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
-) -> AppResult<Json<serde_json::Value>> {
+) -> AppResult<Resp<serde_json::Value>> {
     // token 有效但账号已被删除 → 视为失效
     let rec = state
         .users
@@ -105,13 +105,17 @@ pub async fn change_password(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
     Json(body): Json<ChangePasswordIn>,
-) -> AppResult<Json<serde_json::Value>> {
+) -> AppResult<Resp<serde_json::Value>> {
     body.validate()?;
     state.biz.read().check_password(&body.password)?;
-    state
+    // 账号在 token 有效期内被删除 → 写不进去，如实报 401，不得假报成功
+    if !state
         .users
         .update_password(user.id, &crate::repo::hash_password(&body.password))
-        .await?;
+        .await?
+    {
+        return Err(AppError::Unauthorized(TOKEN_EXPIRED.to_string()));
+    }
     tracing::info!(id = %user.id, username = %user.username, "password changed by self");
     ok_empty()
 }

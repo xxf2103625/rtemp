@@ -56,10 +56,12 @@ pub type AppResult<T> = Result<T, AppError>;
 
 impl From<validator::ValidationErrors> for AppError {
     fn from(errors: validator::ValidationErrors) -> Self {
-        let msg = errors
-            .field_errors()
-            .values()
-            .flat_map(|errs| errs.iter())
+        // field_errors 是 HashMap，迭代序不稳定；按字段名排序后取首条保证确定性
+        let mut fields: Vec<_> = errors.field_errors().into_iter().collect();
+        fields.sort_by(|a, b| a.0.cmp(&b.0));
+        let msg = fields
+            .into_iter()
+            .flat_map(|(_, errs)| errs)
             .find_map(|e| e.message.clone())
             .map(|m| m.to_string())
             .unwrap_or_else(|| "参数校验失败".to_string());

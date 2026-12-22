@@ -91,8 +91,9 @@ rtemp/
 | `RTP_HOST` | `0.0.0.0` | 监听地址 |
 | `RTP_PORT` | `8080` | 监听端口 |
 | `RTP_DATABASE_URL` | `postgres://rtemp:rtemp123@localhost:5432/rtemp` | PostgreSQL 连接串 |
-| `RTP_JWT_SECRET` | `rtemp-dev-secret-change-me` | **生产必改**，HS256 签名密钥 |
-| `RTP_JWT_EXPIRES_SECS` | `86400` | token 有效期（秒） |
+| `RTP_JWT_SECRET` | `rtemp-dev-secret-change-me` | **生产必改**，HS256 签名密钥；空值拒绝启动，出厂值 release 构建拒绝启动 |
+| `RTP_JWT_EXPIRES_SECS` | `86400` | token 有效期（秒），合法区间 1 ~ 2592000 |
+| `RTP_ALLOW_DEV_JWT_SECRET` | `false` | 演示场景显式放行出厂密钥（debug 构建隐式放行、仅告警） |
 | `RTP_CORS_ORIGINS` | `http://localhost:5173` | 允许的跨域来源，逗号分隔 |
 | `RTP_STATIC_DIR` | `../web/dist` | 前端产物目录，不存在则只暴露 API |
 | `RUST_LOG` | `rtemp_server=debug,tower_http=debug` | 日志过滤 |

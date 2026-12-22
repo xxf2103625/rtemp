@@ -5,13 +5,26 @@ mod meta;
 mod users;
 
 use axum::Router;
-use axum::http::{HeaderValue, Method, header};
+use axum::extract::Request;
+use axum::http::{HeaderValue, Method, StatusCode, header};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
+use tower::Service;
 use tower_http::cors::CorsLayer;
 use tower_http::services::{ServeDir, ServeFile};
 
 use crate::auth::{Role, guard};
+use crate::error::AppError;
 use crate::state::AppState;
+
+fn is_api_path(path: &str) -> bool {
+    path == "/api" || path.starts_with("/api/")
+}
+
+/// 未知 `/api/*` 返回 40400 信封，不得落入 SPA fallback（前端会静默拿到 index.html）
+async fn api_not_found() -> Response {
+    AppError::NotFound("接口不存在".to_string()).into_response()
+}
 
 pub fn router(state: AppState) -> Router {
     let auth_layer =
@@ -52,14 +65,38 @@ pub fn router(state: AppState) -> Router {
         .layer(cors_layer(&state))
         .with_state(state.clone());
 
-    // 生产托管前端产物；目录不存在（纯开发态）则仅暴露 API
+    // 生产托管前端产物；目录不存在（纯开发态）则仅暴露 API。
+    // SPA fallback 之前先拦掉 /api 前缀：未知接口路径给 40400 信封，不给 index.html。
     if std::path::Path::new(&state.config.static_dir).is_dir() {
-        app.fallback_service(ServeDir::new(&state.config.static_dir).fallback(
-            ServeFile::new(format!("{}/index.html", state.config.static_dir)),
-        ))
+        let spa = ServeDir::new(&state.config.static_dir).fallback(ServeFile::new(format!(
+            "{}/index.html",
+            state.config.static_dir
+        )));
+        app.fallback_service(tower::service_fn(move |req: Request| {
+            let mut spa = spa.clone();
+            async move {
+                if is_api_path(req.uri().path()) {
+                    return Ok::<_, std::convert::Infallible>(api_not_found().await);
+                }
+                Ok::<_, std::convert::Infallible>(match spa.call(req).await {
+                    Ok(resp) => resp.map(axum::body::Body::new),
+                    Err(e) => {
+                        AppError::Internal(anyhow::anyhow!("静态文件服务故障: {e}")).into_response()
+                    }
+                })
+            }
+        }))
     } else {
         tracing::warn!(dir = %state.config.static_dir, "static dir missing, serving API only");
-        app
+        app.fallback(api_404_no_spa)
+    }
+}
+
+async fn api_404_no_spa(uri: axum::http::Uri) -> Response {
+    if is_api_path(uri.path()) {
+        api_not_found().await
+    } else {
+        (StatusCode::NOT_FOUND, "static dir missing, serving API only").into_response()
     }
 }
 

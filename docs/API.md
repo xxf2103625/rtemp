@@ -16,8 +16,8 @@
 | --- | --- | --- |
 | 0 | 200 | 成功 |
 | 40000 | 400 | 参数校验失败（msg 为首条中文错误描述） |
-| 40100 | 401 | 未认证：token 缺失 / 无效 / 过期 / 账号停用 |
-| 40300 | 403 | 角色权限不足 |
+| 40100 | 401 | 未认证：token 缺失 / 无效 / 过期 |
+| 40300 | 403 | 角色权限不足 / 账号停用（登录时检查） |
 | 40400 | 404 | 资源不存在 |
 | 40900 | 409 | 冲突（如用户名已存在） |
 | 50000 | 500 | 服务端内部错误（msg 固定"服务器开小差了"，细节只进日志） |
@@ -28,6 +28,8 @@
 { "code": 40100, "msg": "登录已过期，请重新登录", "data": null }
 ```
 
+框架层错误同样走信封：请求体/查询参数解析失败 → 40000（`请求体格式错误` / `查询参数格式错误`，原始 rejection 只进 debug 日志）；未知 `/api/*` 路径 → 40400 `接口不存在`（不会被 SPA fallback 吞成 index.html）。
+
 ### 认证
 
 - `Authorization: Bearer <jwt>`，HS256，有效期 24h。
@@ -37,7 +39,7 @@
 ### 分页
 
 入参 query：`page`（1 起，默认 1）、`size`（默认/上限取业务共享配置 `pagination.default_size` / `pagination.max_size`，出厂 20/100）、`keyword`（可选，模糊匹配用户名/昵称）。
-返回 `data = { "list": [...], "total": 42 }`。
+返回 `data = { "list": [...], "total": 42 }`。排序 `created_at desc, id desc`（两仓储实现一致，保证翻页稳定）。
 
 ### 通用资源结构
 
@@ -117,6 +119,17 @@ interface UserRow {      // 列表行，比 UserMe 多状态、少头像
 
 → `data: null`。成功后前端应清会话跳登录（JWT 无状态，旧 token 自然过期）。
 
+### 元信息（任意登录态）
+
+#### GET /api/roles
+
+角色字典（由 Rust `Role` 枚举生成，不落库），供用户表单的角色下拉。
+→ `data: [ { "code": "super_admin", "name": "超级管理员" }, { "code": "admin", "name": "管理员" }, { "code": "viewer", "name": "访客" } ]`
+
+#### GET /api/dashboard/summary
+
+仪表盘聚合数。→ `data: { "user_total": 8 }`（模版先给一项，按需扩展）
+
 ### 业务配置（admin+）
 
 #### GET /api/biz-config
@@ -136,16 +149,7 @@ interface UserRow {      // 列表行，比 UserMe 多状态、少头像
 
 - 请求体必须提供全部字段（缺字段/未知字段 → 400），无默认回落。
 - 服务端校验：`site.name` 1–64、`short_name` 1–32；`pagination.default_size ≥ 1`、`max_size ≥ default_size`；`1 ≤ password.min_len ≤ max_len ≤ 128`。失败 → 40000（首条中文描述）。
-- 成功即落库（`biz_config` 表，记录 `updated_by`）并热生效，无需重启。DB 是业务配置唯一事实源，无 env 覆盖层；YAML 只供缺行时的默认值（[DB.md](DB.md) §4）。
-
-#### GET /api/roles
-
-角色字典（由 Rust `Role` 枚举生成，不落库），供用户表单的角色下拉。
-→ `data: [ { "code": "super_admin", "name": "超级管理员" }, { "code": "admin", "name": "管理员" }, { "code": "viewer", "name": "访客" } ]`
-
-#### GET /api/dashboard/summary
-
-仪表盘聚合数。→ `data: { "user_total": 8 }`（模版先给一项，按需扩展）
+- 成功即落库（`biz_config` 表，单事务写三行，记录 `updated_by`）并热生效，无需重启。DB 是业务配置唯一事实源，无 env 覆盖层；YAML 只供缺行时的默认值（[DB.md](DB.md) §4）。
 
 ### 用户管理（admin+）
 
@@ -176,7 +180,7 @@ interface UserRow {      // 列表行，比 UserMe 多状态、少头像
 
 → `data: null`。约束：
 
-- 非 `super_admin` 不能修改 `super_admin` 账号 → 40300。
+- 非 `super_admin` 访问 `super_admin` 账号一律 40400 `用户不存在`（按不可见处理，不泄漏存在性；GET/PUT/DELETE/重置密码统一此语义）。
 - 不能授予自己角色集合之外的更高角色（授权者角色 ⊇ 被授予角色，`super_admin` 除外）。
 - 不能修改自己的角色（防自锁）。
 
@@ -190,7 +194,7 @@ interface UserRow {      // 列表行，比 UserMe 多状态、少头像
 
 #### DELETE /api/users/{id}
 
-→ `data: null`。约束：不能删除自己（40000 `不能删除当前账号`）；非 `super_admin` 不能删除 `super_admin`（40300）。
+→ `data: null`。约束：不能删除自己（40000 `不能删除当前账号`）；非 `super_admin` 删 `super_admin` → 40400（不可见语义）。`updated_by` 外键为 `on delete set null`（0002），删掉"最后编辑业务配置的用户"不会受阻。
 
 ## 前端行为约定
 

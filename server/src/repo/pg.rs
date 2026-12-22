@@ -100,7 +100,7 @@ impl UserRepo for PgUserStore {
                 .fetch_one(&self.pool)
                 .await?;
         let rows = sqlx::query(AssertSqlSafe(format!(
-            "select {USER_COLS} from users {cond} order by created_at desc, id limit $3 offset $4"
+            "select {USER_COLS} from users {cond} order by created_at desc, id desc limit $3 offset $4"
         )))
         .bind(&kw)
         .bind(exclude_super)
@@ -154,9 +154,9 @@ impl UserRepo for PgUserStore {
         nickname: &str,
         roles: &[Role],
         status: i8,
-    ) -> AppResult<()> {
+    ) -> AppResult<bool> {
         let codes: Vec<String> = roles.iter().map(|r| r.code().to_string()).collect();
-        sqlx::query(
+        let res = sqlx::query(
             "update users set nickname = $2, roles = $3, status = $4, updated_at = now() \
              where id = $1",
         )
@@ -166,16 +166,17 @@ impl UserRepo for PgUserStore {
         .bind(status as i16)
         .execute(&self.pool)
         .await?;
-        Ok(())
+        Ok(res.rows_affected() > 0)
     }
 
-    async fn update_password(&self, id: Uuid, password_hash: &str) -> AppResult<()> {
-        sqlx::query("update users set password_hash = $2, updated_at = now() where id = $1")
-            .bind(id)
-            .bind(password_hash)
-            .execute(&self.pool)
-            .await?;
-        Ok(())
+    async fn update_password(&self, id: Uuid, password_hash: &str) -> AppResult<bool> {
+        let res =
+            sqlx::query("update users set password_hash = $2, updated_at = now() where id = $1")
+                .bind(id)
+                .bind(password_hash)
+                .execute(&self.pool)
+                .await?;
+        Ok(res.rows_affected() > 0)
     }
 
     async fn remove(&self, id: Uuid) -> AppResult<bool> {
@@ -253,8 +254,12 @@ impl BizStore for PgBizStore {
         for row in &rows {
             let key: String = row.try_get("key")?;
             let value: serde_json::Value = row.try_get("value")?;
-            let bad =
-                |e: serde_json::Error| AppError::Internal(anyhow::anyhow!("业务配置 {key} 无效: {e}"));
+            let bad = |e: serde_json::Error| {
+                AppError::Internal(anyhow::anyhow!(
+                    "业务配置 {key} 行无效: {e}；若因字段演进（新版本加了字段），\
+                     删除该行后重启将按 YAML 默认值补插（docs/DB.md §4）"
+                ))
+            };
             match key.as_str() {
                 "site" => cfg.site = serde_json::from_value(value).map_err(bad)?,
                 "pagination" => cfg.pagination = serde_json::from_value(value).map_err(bad)?,
@@ -263,10 +268,16 @@ impl BizStore for PgBizStore {
                 other => tracing::warn!(key = other, "忽略未知业务配置行"),
             }
         }
+        // 存量行整体再过一遍业务校验（手工 SQL 改坏的库启动即红，不带病服务）
+        cfg.validate().map_err(|e| {
+            AppError::Internal(anyhow::anyhow!("存量业务配置未通过校验: {e}"))
+        })?;
         Ok(cfg)
     }
 
     async fn save(&self, cfg: &BizConfig, by: Uuid) -> AppResult<()> {
+        // 单事务：三行要么全换要么全不动，杜绝"半套配置"落库（docs/DB.md §3）
+        let mut tx = self.pool.begin().await?;
         for (key, value) in cfg.sections() {
             sqlx::query(
                 "insert into biz_config (key, value, updated_by) values ($1, $2, $3) \
@@ -276,9 +287,10 @@ impl BizStore for PgBizStore {
             .bind(key)
             .bind(&value)
             .bind(by)
-            .execute(&self.pool)
+            .execute(&mut *tx)
             .await?;
         }
+        tx.commit().await?;
         Ok(())
     }
 }
@@ -296,6 +308,39 @@ mod pg_tests {
         let pool = PgPool::connect(&url).await.expect("连接测试库失败");
         sqlx::migrate!().run(&pool).await.expect("迁移失败");
         pool
+    }
+
+    /// 0002 回归：删掉"最后编辑业务配置的用户"必须成功，引用行 updated_by 置空
+    /// （旧 NO ACTION 约束下该删除必然 FK 违反 → HTTP 500，用户永远删不掉）
+    #[tokio::test]
+    #[ignore]
+    async fn fk_updated_by_set_null() {
+        let pool = test_pool().await;
+        let repo = PgUserStore::new(pool.clone());
+        let mut rec = new_rec();
+        rec.username = format!("fk_{}", &Uuid::new_v4().simple().to_string()[..12]);
+        rec.nickname = "fk 探针".into();
+        rec.password_hash = hash_password("pwd12345");
+        rec.roles = vec![Role::Admin];
+        let id = repo.insert(rec).await.unwrap();
+
+        let store = PgBizStore::new(pool.clone());
+        let defaults = crate::config::Config::load().unwrap().1;
+        store.save(&defaults, id).await.unwrap();
+        let refs: i64 = sqlx::query_scalar("select count(*) from biz_config where updated_by = $1")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(refs, 3, "save 应把三行 updated_by 都指向探针账号");
+
+        assert!(repo.remove(id).await.unwrap(), "被引用用户必须可删除");
+        let left: i64 = sqlx::query_scalar("select count(*) from biz_config where updated_by = $1")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(left, 0, "on delete set null 应清空引用");
     }
 
     #[tokio::test]

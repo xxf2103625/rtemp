@@ -1,5 +1,6 @@
-use axum::extract::{FromRequestParts, Request, State};
+use axum::extract::{Request, State};
 use axum::http::header::AUTHORIZATION;
+use axum::http::request::Parts;
 use axum::middleware::Next;
 use axum::response::Response;
 use std::task::{Context, Poll};
@@ -43,34 +44,24 @@ impl Access for AuthUser {
     }
 }
 
-impl FromRequestParts<AppState> for AuthUser {
-    type Rejection = AppError;
-
-    async fn from_request_parts(
-        parts: &mut axum::http::request::Parts,
-        state: &AppState,
-    ) -> Result<Self, Self::Rejection> {
-        if let Some(user) = parts.extensions.get::<AuthUser>() {
-            return Ok(user.clone());
-        }
-        let token = parts
-            .headers
-            .get(AUTHORIZATION)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.strip_prefix("Bearer "))
-            .ok_or_else(|| {
-                AppError::Unauthorized("登录已过期，请重新登录".to_string())
-            })?;
-        let claims = jwt::verify(&state.config.jwt_secret, token)?;
-        let id = Uuid::parse_str(&claims.sub).map_err(|_| {
-            AppError::Unauthorized("登录已过期，请重新登录".to_string())
-        })?;
-        Ok(AuthUser {
-            id,
-            username: claims.username,
-            roles: claims.roles,
-        })
-    }
+/// 从请求头解析并验签。刻意不做 `FromRequestParts`：提取器只活在中间件里，
+/// handler 若绕过 `auth_layer` 直接以 `AuthUser` 作提取器，会认证成功却跳过
+/// `RequiredRole` 判定（角色判定只存在于中间件），留坑不如封死。
+fn auth_from_parts(parts: &Parts, state: &AppState) -> AppResult<AuthUser> {
+    let token = parts
+        .headers
+        .get(AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .ok_or_else(|| AppError::Unauthorized("登录已过期，请重新登录".to_string()))?;
+    let claims = jwt::verify(&state.config.jwt_secret, token)?;
+    let id = Uuid::parse_str(&claims.sub)
+        .map_err(|_| AppError::Unauthorized("登录已过期，请重新登录".to_string()))?;
+    Ok(AuthUser {
+        id,
+        username: claims.username,
+        roles: claims.roles,
+    })
 }
 
 /// 路由级最低角色要求，经 `required_role` layer 写入请求扩展位。
@@ -127,8 +118,8 @@ pub async fn auth_middleware(
     next: Next,
 ) -> AppResult<Response> {
     // 拆出 parts 做提取，再放回，避免所有权问题
-    let (mut parts, body) = req.into_parts();
-    let user = AuthUser::from_request_parts(&mut parts, &state).await?;
+    let (parts, body) = req.into_parts();
+    let user = auth_from_parts(&parts, &state)?;
     req = Request::from_parts(parts, body);
 
     if let Some(RequiredRole(required)) = req.extensions().get::<RequiredRole>()

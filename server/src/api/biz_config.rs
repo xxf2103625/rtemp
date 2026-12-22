@@ -1,16 +1,16 @@
 use axum::Extension;
-use axum::Json;
 use axum::extract::State;
 use serde_json::Value;
 
 use crate::auth::guard::AuthUser;
 use crate::biz_config::BizConfig;
 use crate::error::AppResult;
+use crate::extract::{Json, Resp};
 use crate::respond::ok;
 use crate::state::AppState;
 
 /// GET /api/biz-config（admin+）：当前生效业务配置（docs/API.md）
-pub async fn get(State(state): State<AppState>) -> AppResult<Json<Value>> {
+pub async fn get(State(state): State<AppState>) -> AppResult<Resp<Value>> {
     ok(state.biz.read().as_ref())
 }
 
@@ -21,7 +21,7 @@ pub async fn put(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
     Json(cfg): Json<BizConfig>,
-) -> AppResult<Json<Value>> {
+) -> AppResult<Resp<Value>> {
     cfg.validate()?;
     state.biz_store.save(&cfg, user.id).await?;
     state.biz.store(cfg.clone());

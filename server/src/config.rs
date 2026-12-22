@@ -1,10 +1,15 @@
 //! 运行时配置：`config/default.yaml` 的 `runtime` 段给默认值（唯一默认值入口），
 //! `RTP_*` 环境变量覆盖（部署侧优先）。业务配置默认值在同文件的 `biz` 段。
+//! 启动 fail-fast：空/出厂 JWT 密钥、非法数值、坏 CORS origin、biz 默认值非法，
+//! 一律启动即退出（配置错误不降级跑，docs/DB.md §2）。
 
 use serde::Deserialize;
 
 use crate::biz_config::BizConfig;
 use crate::error::{AppError, AppResult};
+
+/// 出厂开发密钥：release 构建拒绝该值启动（伪造 token 风险，docs/USAGE.md §6）
+pub const DEV_JWT_SECRET: &str = "rtemp-dev-secret-change-me";
 
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -35,6 +40,8 @@ pub struct RuntimeFile {
     pub database_url: String,
     pub jwt_secret: String,
     pub jwt_expires_secs: i64,
+    /// 显式允许出厂密钥跑 release（默认 false；debug 构建隐式放行、仅告警）
+    pub allow_dev_jwt_secret: bool,
     pub cors_origins: Vec<String>,
     pub static_dir: String,
 }
@@ -43,35 +50,82 @@ fn env_or(key: &str, default: &str) -> String {
     std::env::var(key).unwrap_or_else(|_| default.to_string())
 }
 
+/// env 数值/布尔覆盖：解析失败返回错误（不 panic、不静默回落）
+fn env_parse<T: std::str::FromStr>(key: &str, default: T) -> AppResult<T> {
+    match std::env::var(key) {
+        Ok(v) => v
+            .trim()
+            .parse::<T>()
+            .map_err(|_| AppError::Internal(anyhow::anyhow!("{key} 无效: {v}"))),
+        Err(_) => Ok(default),
+    }
+}
+
+/// JWT fail-fast：空密钥一律拒绝；出厂值 release 构建致命（debug 仅告警），
+/// 除非 allow_dev 显式放行。过期时长必须落在 1s ~ 30d。
+fn check_jwt(secret: &str, expires_secs: i64, allow_dev: bool) -> AppResult<()> {
+    if secret.trim().is_empty() {
+        return Err(AppError::Internal(anyhow::anyhow!(
+            "jwt_secret 为空：请设置 runtime.jwt_secret 或 RTP_JWT_SECRET"
+        )));
+    }
+    if !(1..=30 * 86_400).contains(&expires_secs) {
+        return Err(AppError::Internal(anyhow::anyhow!(
+            "jwt_expires_secs 需在 1 ~ 2592000 之间，当前 {expires_secs}"
+        )));
+    }
+    if secret == DEV_JWT_SECRET {
+        if !(allow_dev || cfg!(debug_assertions)) {
+            return Err(AppError::Internal(anyhow::anyhow!(
+                "jwt_secret 仍是出厂值（任何人都能伪造 token）：改 config/default.yaml 的 \
+                 runtime.jwt_secret 或设 RTP_JWT_SECRET；演示场景可显式 allow_dev_jwt_secret: true"
+            )));
+        }
+        tracing::warn!("使用出厂 JWT 密钥，上线前必须更换（docs/USAGE.md §6）");
+    }
+    Ok(())
+}
+
 impl Config {
     /// 读 YAML 默认值并应用 RTP_* 覆盖，返回（运行时配置，业务配置默认值）。
     /// 文件路径可用 `RTP_CONFIG_FILE` 指定，默认 `config/default.yaml`。
     pub fn load() -> AppResult<(Self, BizConfig)> {
         let path = env_or("RTP_CONFIG_FILE", "config/default.yaml");
-        let text = std::fs::read_to_string(&path).map_err(|e| {
-            AppError::Internal(anyhow::anyhow!("读取配置文件 {path} 失败: {e}"))
-        })?;
+        let text = std::fs::read_to_string(&path)
+            .map_err(|e| AppError::Internal(anyhow::anyhow!("读取配置文件 {path} 失败: {e}")))?;
         let file: FileConfig = serde_yaml_ng::from_str(&text).map_err(|e| {
             AppError::Internal(anyhow::anyhow!("配置文件 {path} 无效: {e}"))
         })?;
         let r = file.runtime;
-        let cors_origins = env_or("RTP_CORS_ORIGINS", &r.cors_origins.join(","))
+        let jwt_secret = env_or("RTP_JWT_SECRET", &r.jwt_secret);
+        let jwt_expires_secs = env_parse("RTP_JWT_EXPIRES_SECS", r.jwt_expires_secs)?;
+        let allow_dev = env_parse("RTP_ALLOW_DEV_JWT_SECRET", r.allow_dev_jwt_secret)?;
+        check_jwt(&jwt_secret, jwt_expires_secs, allow_dev)?;
+
+        let cors_origins: Vec<String> = env_or("RTP_CORS_ORIGINS", &r.cors_origins.join(","))
             .split(',')
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_string)
             .collect();
+        for o in &cors_origins {
+            // 坏 origin 不再静默丢弃（否则整表退化为空 allow list 且零日志）
+            axum::http::HeaderValue::from_str(o).map_err(|_| {
+                AppError::Internal(anyhow::anyhow!(
+                    "CORS origin 无效: {o}（只写 scheme://host[:port]，不带结尾斜杠与路径）"
+                ))
+            })?;
+        }
+        // YAML 默认值本身必须合法（否则首启落库时才炸）
+        file.biz.validate()?;
+
         Ok((
             Self {
                 host: env_or("RTP_HOST", &r.host),
-                port: env_or("RTP_PORT", &r.port.to_string())
-                    .parse()
-                    .expect("RTP_PORT invalid"),
+                port: env_parse("RTP_PORT", r.port)?,
                 database_url: env_or("RTP_DATABASE_URL", &r.database_url),
-                jwt_secret: env_or("RTP_JWT_SECRET", &r.jwt_secret),
-                jwt_expires_secs: env_or("RTP_JWT_EXPIRES_SECS", &r.jwt_expires_secs.to_string())
-                    .parse()
-                    .expect("RTP_JWT_EXPIRES_SECS invalid"),
+                jwt_secret,
+                jwt_expires_secs,
                 cors_origins,
                 static_dir: env_or("RTP_STATIC_DIR", &r.static_dir),
             },
@@ -101,5 +155,28 @@ mod tests {
     fn missing_field_fails_not_silent() {
         let y = "runtime:\n  host: 0.0.0.0\nbiz:\n  site: {name: x, short_name: y}\n";
         assert!(serde_yaml_ng::from_str::<FileConfig>(y).is_err());
+    }
+
+    #[test]
+    fn jwt_fail_fast() {
+        // 空密钥一律拒绝
+        assert!(check_jwt("  ", 3600, true).is_err());
+        // 过期时长越界（0 / 负 / 超 30d）
+        assert!(check_jwt("s3cret", 0, true).is_err());
+        assert!(check_jwt("s3cret", -5, true).is_err());
+        assert!(check_jwt("s3cret", 31 * 86_400, true).is_err());
+        // 正常密钥任何构建都放行
+        assert!(check_jwt("s3cret-long-enough", 3600, false).is_ok());
+        // 出厂值：debug 构建隐式放行（单测即 debug），release 需 allow_dev —— 由部署实测
+        assert!(check_jwt(DEV_JWT_SECRET, 3600, false).is_ok());
+        assert!(check_jwt(DEV_JWT_SECRET, 3600, true).is_ok());
+    }
+
+    #[test]
+    fn env_parse_rejects_garbage() {
+        // 坏 env 数值返回错误而非 panic（原 expect 路径）
+        unsafe { std::env::set_var("RTP_TEST_NUM_X", "abc") };
+        assert!(env_parse::<u16>("RTP_TEST_NUM_X", 80).is_err());
+        unsafe { std::env::remove_var("RTP_TEST_NUM_X") };
     }
 }

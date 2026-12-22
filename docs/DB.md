@@ -43,7 +43,7 @@ create table users (
 
 - `roles text[]`：角色是枚举不是表，数组列 + `<@` CHECK 做库级兜底，应用层 `Role::parse` 仍是唯一校验入口。改角色枚举时 CHECK 里的取值域要同步迁移（0002 起用 `add constraint` 重建）。
 - 唯一约束兜底并发创建：sqlx 捕获 `23505` → `40900 用户名已存在`（替代内存版的先查后插）。
-- 分页排序按 `created_at desc, id`（id 做 tiebreaker 保证翻页稳定）。
+- 分页排序按 `created_at desc, id desc`（id 做 tiebreaker 保证翻页稳定，两实现一致）。
 - 骨架数据量小，不建额外索引；`username` 唯一约束自带 btree。
 
 ```sql
@@ -51,16 +51,16 @@ create table biz_config (
   key        text primary key,            -- 'site' | 'pagination' | 'password'
   value      jsonb not null,              -- 对应 section 的 JSON，字段见 API.md
   updated_at timestamptz not null default now(),
-  updated_by uuid references users (id)   -- UI 编辑人；启动补插为 NULL
+  updated_by uuid references users (id) on delete set null  -- UI 编辑人；启动补插为 NULL
 );
 -- 迁移只建表不放种子：默认值唯一入口是 config/default.yaml 的 biz 段（§4）
 ```
 
 要点（一行一 section 的 KV-jsonb，而非单行宽表/一列一字段）：
 
-- **加业务参数零迁移**：新 section = 新行（YAML 加段即自动补插）；section 内加字段 = JSON 新键，但**字段必须完整**（无 `serde(default)`，缺/多字段反序列化即报错）——已有库需删行重启补插或 UI 重存一次。
-- `value` 存**全量 section**（读-改-写整段 upsert），不做键级 merge，避免部分写入的半套配置。
-- UI 编辑记录 `updated_by`，排查"谁改的"够用；完整审计另表规划，不混进配置表。
+- **加业务参数零迁移**：新 section = 新行（YAML 加段即自动补插）；section 内加字段 = JSON 新键，但**字段必须完整**（无 `serde(default)`，缺/多字段反序列化即报错）。字段演进后存量行缺新键 → 启动报错退出（错误信息带恢复指引），**删该行重启按 YAML 补插**——此时 UI 还起不来，"UI 重存一次"只适用于字段未变的场景。
+- `value` 存**全量 section**（读-改-写整段 upsert，单事务），不做键级 merge，避免部分写入的半套配置。
+- UI 编辑记录 `updated_by`，排查"谁改的"够用；完整审计另表规划，不混进配置表。外键 `on delete set null`（0002）：`save` 把三行 `updated_by` 全刷成操作人，若沿用 NO ACTION，删掉"最后编辑过配置的用户"必然 FK 违反 → 500 且永远删不掉。
 
 ## 4. 业务配置加载：DB 唯一事实源，YAML 只提供默认值
 
@@ -72,6 +72,7 @@ create table biz_config (
 
 - **默认值唯一入口 = `config/default.yaml` 的 `biz` 段**（部署人员手动修改）：只在表缺对应行时写入；行存在后改 YAML 不影响运行值——已有库改值走 UI。
 - 无 env 覆盖层、无 Rust `Default` 回落：YAML / DB 行字段不完整直接启动报错，杜绝静默半套配置。
+- 启动加载后对合并结果整体 `validate()`（YAML 默认值同样在加载时校验）：手工 SQL 改坏的库启动即红，不带病服务。
 - 恢复出厂：删对应行（或整表）后重启，按 YAML 补插。
 
 ## 5. 种子数据（Rust 启动期，非 SQL）

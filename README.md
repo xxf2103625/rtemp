@@ -1,6 +1,6 @@
 # rtemp
 
-Rust (axum) + React (antd) 后台管理模版。角色权限为代码级枚举（role 颗粒度），骨架阶段用户存储为内存实现，数据库设计暂缓。
+Rust (axum + sqlx + PostgreSQL) + React (antd) 后台管理模版。角色权限为代码级枚举（role 颗粒度），业务配置落库、UI 可编辑热生效（`--features memory-store` 可无库运行）。
 
 ## 文档
 
@@ -25,14 +25,15 @@ cd server && cargo run
 cd web && pnpm install && pnpm dev
 ```
 
-配置走环境变量（可放 `server/.env`）：`RTP_HOST`、`RTP_PORT`、`RTP_JWT_SECRET`、`RTP_JWT_EXPIRES_SECS`、`RTP_CORS_ORIGINS`、`RTP_STATIC_DIR`。
+默认值在 `server/config/default.yaml`（`runtime` + `biz` 两段），`RTP_*` 环境变量覆盖（可放 `server/.env`）：`RTP_HOST`、`RTP_PORT`、`RTP_JWT_SECRET`、`RTP_JWT_EXPIRES_SECS`、`RTP_CORS_ORIGINS`、`RTP_STATIC_DIR`。
 
 ## 构建与部署
 
 ```bash
 cd web && pnpm build          # 产物 web/dist
 cd server && cargo build --release
-./target/release/rtemp-server # 自动托管 ../web/dist（SPA fallback），单二进制部署
+# release 构建拒绝出厂 JWT 密钥启动（防公开密钥伪造 token），必须注入真实密钥：
+RTP_JWT_SECRET=<强随机> ./target/release/rtemp-server  # 自动托管 ../web/dist（SPA fallback），单二进制部署
 ```
 
 ## 测试
