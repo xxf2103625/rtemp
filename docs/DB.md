@@ -91,7 +91,7 @@ BizStore::load(defaults) 的 defaults 即 YAML biz 段，由 main 传入。
 ```
 
 - trait 为 async（`async_trait`），方法语义内存/PG 两实现一致（含排序、冲突转 40900）；`AppState.users: Arc<dyn UserRepo>`。
-- 运行形态 `--features memory-store` 可切回内存（默认 postgres）；单测常跑内存版，CI 不依赖容器。
+- 运行形态 `--features memory-store` 可切回内存（默认 postgres）；单测常跑内存版，无需数据库即可运行。
 - SQL 全部 `sqlx::query` + `Row` 映射（TECH.md 既定：构建期不要求数据库在线），不引入 `query!` 宏。
 
 ## 7. 开发环境（本机 brew，无容器）

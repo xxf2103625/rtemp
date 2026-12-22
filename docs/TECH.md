@@ -33,13 +33,13 @@ Node.js 官方支持状态（2026-12，新发布节奏：每年 4 月一个大�
 | 版本线 | 最新 | 状态 |
 | --- | --- | --- |
 | 26 LTS (Lithium) | 26.15.1 | Active LTS，推荐 |
-| 24 LTS (Krypton) | 24.24.0 | Maintenance LTS，可作 CI 兜底 |
+| 24 LTS (Krypton) | 24.24.0 | Maintenance LTS，可作低版本兜底 |
 | 22 LTS (Jod) | 22.24.0 | 维护末期，EOL 临近（2027-04） |
 | 20 LTS (Iron) | 20.20.2 | 已退出支持 |
 
 结论：
 
-- 项目 `engines.node = ">=22.22.0"`（react-router 8 硬约束），`.nvmrc` 固定 `26.15.1`，CI/镜像用 `node:26-alpine`。
+- 项目 `engines.node = ">=22.22.0"`（react-router 8 硬约束），`.nvmrc` 固定 `26.15.1`，部署镜像建议 `node:26-alpine`。
 - 本机已按方案 ① 升级到 26.15.1（SHA256 校验通过）。附注：Node 26 的 pkg 不再内置 corepack，且升级会残留 /usr/local/bin 下指向已删除 corepack 的断链 shim（pnpm/pnpx/yarn/yarnpkg），需手动清理后以 `npm i -g pnpm` 安装。
 
 ## 后端

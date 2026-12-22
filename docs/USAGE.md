@@ -82,7 +82,7 @@ rtemp/
 
 后端配置分两套，边界清晰，**默认值统一在 `server/config/default.yaml`**（唯一默认值入口）：
 
-- **运行时配置 `Config`**：进程怎么跑——端口、密钥、CORS、静态目录。YAML `runtime` 段给默认值，`RTP_*` 环境变量覆盖（部署侧注入，可写 `server/.env`）。
+- **运行时配置 `Config`**：进程怎么跑——端口、密钥、CORS、静态目录。YAML `runtime` 段给默认值，`RTP_*` 环境变量覆盖（部署侧注入，可写 `server/.env`；样例见 `server/.env.example`）。
 - **业务共享配置 `BizConfig`**：业务参数——站点名、分页、密码策略。YAML `biz` 段只是默认值（表缺行时写入一次），运行期事实源是 `biz_config` 表，业务模块经 `state.biz` 共享读取。
 
 ### 3.1 运行时配置（YAML `runtime` 段 + `RTP_*` 覆盖）
