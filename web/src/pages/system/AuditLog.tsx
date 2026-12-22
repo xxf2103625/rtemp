@@ -50,8 +50,14 @@ export default function AuditLog() {
   const { data: policy } = usePolicy();
   const [params, setParams] = useSearchParams();
 
-  const page = Number(params.get("page") ?? 1) || 1;
-  const size = Number(params.get("size") ?? policy?.pagination.default_size ?? 20) || 20;
+  // URL 里的分页参数是用户可编辑的（分享链接、手改）：不收敛的话 `?size=500` 会让
+  // 前端按 500/页算页数，而后端按 max_size 截断返回，多出来的条目根本翻不到
+  const maxPageSize = policy?.pagination.max_size ?? 100;
+  const page = Math.max(1, Math.floor(Number(params.get("page") ?? 1)) || 1);
+  const size = Math.min(
+    maxPageSize,
+    Math.max(1, Number(params.get("size") ?? policy?.pagination.default_size ?? 20) || 20),
+  );
   const actor = params.get("actor") ?? "";
   const method = params.get("method") ?? undefined;
   const path = params.get("path") ?? "";
@@ -156,7 +162,13 @@ export default function AuditLog() {
           allowClear
           style={{ width: 170 }}
           value={draft.actor}
-          onChange={(e) => setDraft((d) => ({ ...d, actor: e.target.value }))}
+          onChange={(e) => {
+            const v = e.target.value;
+            setDraft((d) => ({ ...d, actor: v }));
+            // allowClear 的「×」只触发 onChange，不触发回车：空值必须顺手把已生效的
+            // URL 条件也清掉，否则输入框空了、列表却还在按旧值过滤
+            if (v === "") patch({ actor: "" });
+          }}
           onPressEnter={() => patch({ actor: draft.actor.trim() })}
           suffix={
             <SearchOutlined
@@ -178,7 +190,11 @@ export default function AuditLog() {
           allowClear
           style={{ width: 220 }}
           value={draft.path}
-          onChange={(e) => setDraft((d) => ({ ...d, path: e.target.value }))}
+          onChange={(e) => {
+            const v = e.target.value;
+            setDraft((d) => ({ ...d, path: v }));
+            if (v === "") patch({ path: "" }); // 同上：清空即清条件
+          }}
           onPressEnter={() => patch({ path: draft.path.trim() })}
           suffix={
             <SearchOutlined

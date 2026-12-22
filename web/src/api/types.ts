@@ -83,6 +83,7 @@ export interface SiteInfo {
 export interface Policy {
   password: { min_len: number; max_len: number };
   pagination: { default_size: number; max_size: number };
+  upload: { max_mb: number }; // 上传上限（部署配置，前端文案据此写）
   avatars: string[]; // 内置头像集（个人中心选择器；后端为唯一事实源）
 }
 

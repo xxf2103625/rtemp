@@ -134,6 +134,13 @@ export default function Users() {
    * 全部原样生效，不必再加一套批量端点），汇总失败数。
    */
   const bulk = async (rows: UserRow[], one: (row: UserRow) => Promise<unknown>, what: string) => {
+    // 空集不可能是"成功 0 个"：确认弹层停留期间勾选被清空（数据刷新）就会走到这里，
+    // 直接报出来，别让一次 no-op 冒充成功
+    if (!rows.length) {
+      message.info("勾选已清空，请重新选择");
+      return;
+    }
+    // silent：逐条失败不各弹一条提示（最多 100 条会铺满屏），失败只汇总一次
     const results = await Promise.allSettled(rows.map(one));
     const failed = results.filter((r) => r.status === "rejected").length;
     if (failed) {
@@ -155,11 +162,11 @@ export default function Users() {
         bulk(
           rows,
           (r) =>
-            api.put<null>(`/users/${r.id}`, {
-              nickname: r.nickname,
-              roles: r.roles,
-              status: 1,
-            }),
+            api.put<null>(
+              `/users/${r.id}`,
+              { nickname: r.nickname, roles: r.roles, status: 1 },
+              { silent: true },
+            ),
           "启用",
         ),
     },
@@ -171,11 +178,11 @@ export default function Users() {
         bulk(
           rows,
           (r) =>
-            api.put<null>(`/users/${r.id}`, {
-              nickname: r.nickname,
-              roles: r.roles,
-              status: 0,
-            }),
+            api.put<null>(
+              `/users/${r.id}`,
+              { nickname: r.nickname, roles: r.roles, status: 0 },
+              { silent: true },
+            ),
           "停用",
         ),
     },
@@ -186,7 +193,7 @@ export default function Users() {
       confirm: (rows) => `删除选中的 ${rows.length} 个用户？不可恢复`,
       // 后端拒绝删除当前账号，这里就地禁用而不是让它失败一条
       enabled: (rows) => !rows.some((r) => r.id === me?.id),
-      run: (rows) => bulk(rows, (r) => api.delete<null>(`/users/${r.id}`), "删除"),
+      run: (rows) => bulk(rows, (r) => api.delete<null>(`/users/${r.id}`, { silent: true }), "删除"),
     },
   ];
 

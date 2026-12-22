@@ -71,7 +71,7 @@ export default function Profile() {
         </Form.Item>
         <Form.Item
           label="选择头像"
-          extra="从内置头像集选，或上传自己的图片（PNG / JPEG / WebP / GIF，单张 ≤ 2 MB）"
+          extra={`从内置头像集选，或上传自己的图片（PNG / JPEG / WebP / GIF，单张 ≤ ${policy?.upload.max_mb ?? 2} MB）`}
         >
           <Space wrap size={12} align="start">
             <Upload

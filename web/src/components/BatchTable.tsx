@@ -1,5 +1,5 @@
 import { useEffect, useState, type Key } from "react";
-import { Button, Popconfirm, Space, Table, Typography, type TableProps } from "antd";
+import { App, Button, Popconfirm, Space, Table, Typography, type TableProps } from "antd";
 
 /** 一个批量动作。只有页面显式传进 `batchActions` 时它才存在 */
 export interface BatchAction<T> {
@@ -25,6 +25,11 @@ export interface BatchTableProps<T> extends TableProps<T> {
   batchActions?: BatchAction<T>[];
 }
 
+/// 缺 rowKey 的告警只打一次（keyOf 每行每次渲染都会走）
+let warnedNoRowKey = false;
+
+/**
+ * 动作当前能不能执行：有勾选 + 页面给的 `enabled` 谓词放行。
 /**
  * 动作当前能不能执行：有勾选 + 页面给的 `enabled` 谓词放行。
  * 抽成函数只为可测；组件里只做渲染与状态。
@@ -53,12 +58,19 @@ export default function BatchTable<T extends object>({
 }: BatchTableProps<T>) {
   const [keys, setKeys] = useState<Key[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
+  const { message } = App.useApp();
   const data = (table.dataSource ?? []) as T[];
 
   const keyOf = (row: T): Key => {
     const rk = table.rowKey;
     if (typeof rk === "function") return (rk as (r: T) => Key)(row);
     if (typeof rk === "string") return (row as Record<string, Key>)[rk];
+    // 没主键时勾选会静默失效（签名恒定、selected 恒空、按钮永久禁用），
+    // 新页面接入最容易踩；只叫一次，别每行每次渲染都刷日志
+    if (!warnedNoRowKey) {
+      warnedNoRowKey = true;
+      console.error("BatchTable: 批量能力需要 rowKey（字符串字段名或取主键的函数）");
+    }
     return "";
   };
 
@@ -74,6 +86,12 @@ export default function BatchTable<T extends object>({
   if (!batchActions?.length) return <Table<T> {...table} />;
 
   const exec = async (action: BatchAction<T>) => {
+    // 确认弹层是非受控的：弹层停留期间数据刷新会把 keys 清空，但弹层不会自己关，
+    // 用户点"确认"时 selected 可能已经是空的——直接跑会把 0 行报成执行成功
+    if (!selected.length) {
+      message.info("勾选已清空，请重新选择");
+      return;
+    }
     setBusy(action.key);
     try {
       await action.run(selected);
