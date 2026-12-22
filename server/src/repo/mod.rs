@@ -9,7 +9,7 @@ pub(crate) mod memory;
 mod pg;
 
 #[cfg(not(feature = "memory-store"))]
-pub use pg::{PgBizStore, PgUserStore, seed_users};
+pub use pg::{PgAuditStore, PgBizStore, PgUserStore, seed_users};
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -154,4 +154,39 @@ pub trait BizStore: Send + Sync {
     /// 整段 upsert 全部 section，记录编辑人。内存实现为 no-op
     /// （生效值已由 `SharedBiz` 持有，进程内即时生效、重启丢失）。
     async fn save(&self, cfg: &BizConfig, by: Uuid) -> AppResult<()>;
+}
+
+/// 审计写入项：由 opt-in 的 `audit_layer` 采集（docs/DB.md §9）。
+/// `actor_username` 是操作人快照，账号删除后日志仍可读。
+pub struct AuditRecord {
+    pub actor_id: Option<Uuid>,
+    pub actor_username: Option<String>,
+    pub method: String,
+    pub path: String,
+    pub status: i16,
+    pub latency_ms: i64,
+    pub ip: Option<String>,
+}
+
+/// 审计读取项（含自增 id 与时间）。
+#[derive(Debug, Clone)]
+pub struct AuditEntry {
+    pub id: i64,
+    pub created_at: DateTime<Utc>,
+    pub actor_id: Option<Uuid>,
+    pub actor_username: Option<String>,
+    pub method: String,
+    pub path: String,
+    pub status: i16,
+    pub latency_ms: i64,
+    pub ip: Option<String>,
+}
+
+/// 审计存储。只有被显式挂上 `audit_layer` 的接口才会调用 `record`（非全局）。
+#[async_trait]
+pub trait AuditStore: Send + Sync {
+    async fn record(&self, rec: AuditRecord) -> AppResult<()>;
+
+    /// 倒序分页（最新在前）。
+    async fn page(&self, page: u32, size: u32) -> AppResult<(Vec<AuditEntry>, u64)>;
 }

@@ -75,3 +75,16 @@ export interface Policy {
   pagination: { default_size: number; max_size: number };
   avatars: string[]; // 内置头像集（个人中心选择器；后端为唯一事实源）
 }
+
+/** GET /api/audit-logs 列表行（opt-in 审计，仅挂了 audit_layer 的接口会记录） */
+export interface AuditEntry {
+  id: number;
+  created_at: string; // RFC3339
+  actor_id: string | null; // 操作人账号可能已被删除
+  actor_username: string | null; // 快照，删号后仍可读
+  method: string;
+  path: string; // 路由路径（不含 /api 挂载前缀）
+  status: number; // HTTP 状态码
+  latency_ms: number;
+  ip: string | null;
+}

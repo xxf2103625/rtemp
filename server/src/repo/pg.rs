@@ -9,7 +9,8 @@ use crate::auth::Role;
 use crate::biz_config::BizConfig;
 use crate::error::{AppError, AppResult};
 use crate::repo::{
-    BizStore, DUMMY_HASH, UserRec, UserRepo, hash_password, random_avatar, verify_password,
+    AuditEntry, AuditRecord, AuditStore, BizStore, DUMMY_HASH, UserRec, UserRepo, hash_password,
+    random_avatar, verify_password,
 };
 
 const USER_COLS: &str =
@@ -329,6 +330,68 @@ impl BizStore for PgBizStore {
     }
 }
 
+pub struct PgAuditStore {
+    pool: PgPool,
+}
+
+impl PgAuditStore {
+    pub fn new(pool: PgPool) -> Self {
+        Self { pool }
+    }
+}
+
+#[async_trait]
+impl AuditStore for PgAuditStore {
+    async fn record(&self, rec: AuditRecord) -> AppResult<()> {
+        sqlx::query(
+            "insert into audit_log \
+             (actor_id, actor_username, method, path, status, latency_ms, ip) \
+             values ($1, $2, $3, $4, $5, $6, $7)",
+        )
+        .bind(rec.actor_id)
+        .bind(rec.actor_username)
+        .bind(rec.method)
+        .bind(rec.path)
+        .bind(rec.status as i32)
+        .bind(rec.latency_ms)
+        .bind(rec.ip)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    async fn page(&self, page: u32, size: u32) -> AppResult<(Vec<AuditEntry>, u64)> {
+        let total: i64 = sqlx::query_scalar("select count(*) from audit_log")
+            .fetch_one(&self.pool)
+            .await?;
+        let rows = sqlx::query(
+            "select id, created_at, actor_id, actor_username, method, path, status, latency_ms, ip \
+             from audit_log order by created_at desc, id desc limit $1 offset $2",
+        )
+        .bind(size as i64)
+        .bind((page as i64 - 1) * size as i64)
+        .fetch_all(&self.pool)
+        .await?;
+        let list = rows
+            .into_iter()
+            .map(|r: PgRow| {
+                Ok(AuditEntry {
+                    id: r.try_get("id")?,
+                    created_at: r.try_get("created_at")?,
+                    actor_id: r.try_get("actor_id")?,
+                    actor_username: r.try_get("actor_username")?,
+                    method: r.try_get("method")?,
+                    path: r.try_get("path")?,
+                    status: r.try_get::<i32, _>("status")? as i16,
+                    latency_ms: r.try_get("latency_ms")?,
+                    ip: r.try_get("ip")?,
+                })
+            })
+            .collect::<AppResult<Vec<_>>>()?;
+        Ok((list, total as u64))
+    }
+}
+
 #[cfg(test)]
 mod pg_tests {
     use super::*;
@@ -342,6 +405,38 @@ mod pg_tests {
         let pool = PgPool::connect(&url).await.expect("连接测试库失败");
         sqlx::migrate!().run(&pool).await.expect("迁移失败");
         pool
+    }
+
+    /// 审计写入 + 倒序分页（id desc 做 tiebreaker，最新在前）
+    #[tokio::test]
+    #[ignore]
+    async fn audit_record_and_page() {
+        let pool = test_pool().await;
+        let store = PgAuditStore::new(pool.clone());
+        sqlx::query("delete from audit_log").execute(&pool).await.unwrap();
+        for i in 0..3i64 {
+            store
+                .record(AuditRecord {
+                    actor_id: None,
+                    actor_username: Some(format!("u{i}")),
+                    method: "PUT".into(),
+                    path: "/auth/password".into(),
+                    status: 200,
+                    latency_ms: i,
+                    ip: Some("127.0.0.1".into()),
+                })
+                .await
+                .unwrap();
+        }
+        let (list, total) = store.page(1, 2).await.unwrap();
+        assert_eq!(total, 3);
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].actor_username.as_deref(), Some("u2"), "最新在前");
+        assert_eq!(list[0].status, 200);
+        // 第二页拿到最早那条
+        let (p2, _) = store.page(2, 2).await.unwrap();
+        assert_eq!(p2[0].actor_username.as_deref(), Some("u0"));
+        sqlx::query("delete from audit_log").execute(&pool).await.unwrap();
     }
 
     /// 0002 回归：删掉"最后编辑业务配置的用户"必须成功，引用行 updated_by 置空

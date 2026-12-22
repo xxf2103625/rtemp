@@ -10,8 +10,8 @@ use crate::auth::{Access, Role};
 use crate::biz_config::BizConfig;
 use crate::error::{AppError, AppResult};
 use crate::repo::{
-    BizStore, DUMMY_HASH, UserRec, UserRepo, hash_password, new_rec, random_avatar,
-    verify_password,
+    AuditEntry, AuditRecord, AuditStore, BizStore, DUMMY_HASH, UserRec, UserRepo, hash_password,
+    new_rec, random_avatar, verify_password,
 };
 
 #[derive(Default)]
@@ -201,6 +201,45 @@ impl BizStore for MemBizStore {
 
     async fn save(&self, _cfg: &BizConfig, _by: Uuid) -> AppResult<()> {
         Ok(())
+    }
+}
+
+#[derive(Default)]
+pub struct MemAuditStore {
+    entries: RwLock<Vec<AuditEntry>>,
+}
+
+#[async_trait]
+impl AuditStore for MemAuditStore {
+    async fn record(&self, rec: AuditRecord) -> AppResult<()> {
+        let mut v = self.entries.write().unwrap();
+        let id = v.len() as i64 + 1;
+        v.push(AuditEntry {
+            id,
+            created_at: chrono::Utc::now(),
+            actor_id: rec.actor_id,
+            actor_username: rec.actor_username,
+            method: rec.method,
+            path: rec.path,
+            status: rec.status,
+            latency_ms: rec.latency_ms,
+            ip: rec.ip,
+        });
+        Ok(())
+    }
+
+    async fn page(&self, page: u32, size: u32) -> AppResult<(Vec<AuditEntry>, u64)> {
+        let v = self.entries.read().unwrap();
+        let total = v.len() as u64;
+        // 倒序（最新在前），与 PG 版 order by created_at desc, id desc 语义一致
+        let list: Vec<AuditEntry> = v
+            .iter()
+            .rev()
+            .skip((page as usize - 1) * size as usize)
+            .take(size as usize)
+            .cloned()
+            .collect();
+        Ok((list, total))
     }
 }
 

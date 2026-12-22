@@ -109,6 +109,15 @@ psql -d postgres -c "create role rtemp login password 'rtemp123' createdb" \
 
 - 业务配置的 env 覆盖层——已删除；YAML 只供默认值（缺行时），运行期唯一编辑入口是 UI。
 - roles/permissions 表、动态角色——AUTH.md 既定代码级枚举。
-- 审计日志表——有真实需求再加 `audit_logs`，`updated_by` 先顶。
 - 软删除、乐观锁——后台模版单管理员写路径，唯一约束 + 整段 upsert 足够。
 - 连接池调优、读写分离——参数写死默认值，留 env 钩子即可。
+
+## 9. 审计日志（opt-in，0003_audit_log.sql）
+
+不是全局拦截：**只有显式挂了 `audit_layer` 的接口才写审计**。在 `api/mod.rs` 给某个 MethodRouter 加 `.layer(audit_layer)` 即开启，去掉即关——默认不审计任何接口，按需手动加。
+
+- 表 `audit_log`：`actor_id`（FK users `on delete set null`）+ `actor_username`（操作人快照，删号后日志仍可读）、`method`、`path`（路由路径，nest 已剥 `/api` 前缀）、`status`（HTTP 状态码）、`latency_ms`、`ip`。索引 `(created_at desc, id desc)` 供倒序翻页。
+- 记录点 `api/audit.rs::audit_layer`：响应返回后写一条，**失败请求也记**（审计看"谁试过什么"，不只成功）；写失败只 warn，绝不影响业务响应。
+- 层序：`audit_layer` 必须挂在 `auth_layer` 之内（读 `AuthUser` 扩展位）；对具体接口 `put(h).layer(audit_layer)` 天然满足（route 层比 nest 的 auth 更靠内）。
+- 模版默认给三个示例：`PUT /biz-config`、`DELETE /users/{id}`、`PUT /auth/password`；按需在 `api/mod.rs` 增删。
+- 查询 `GET /api/audit-logs`（admin+，倒序分页）。无自动清理，长期运行需自行归档。

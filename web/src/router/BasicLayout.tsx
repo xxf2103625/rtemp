@@ -41,6 +41,7 @@ export default function BasicLayout() {
             children: [
               { key: "/system/users", label: "用户管理" },
               { key: "/system/biz-config", label: "业务配置" },
+              { key: "/system/audit-logs", label: "审计日志" },
             ],
           },
         ]

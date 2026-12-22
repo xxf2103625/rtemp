@@ -6,6 +6,7 @@ import Dashboard from "../pages/Dashboard";
 import Profile from "../pages/Profile";
 import Users from "../pages/system/Users";
 import BizConfig from "../pages/system/BizConfig";
+import AuditLog from "../pages/system/AuditLog";
 import NotFound from "../pages/NotFound";
 
 export const router = createBrowserRouter([
@@ -26,6 +27,7 @@ export const router = createBrowserRouter([
       { path: "profile", element: <Profile /> },
       { path: "system/users", element: <Users /> },
       { path: "system/biz-config", element: <BizConfig /> },
+      { path: "system/audit-logs", element: <AuditLog /> },
     ],
   },
   { path: "*", element: <NotFound /> },

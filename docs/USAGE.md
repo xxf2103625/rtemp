@@ -150,6 +150,12 @@ rtemp/
 侧边栏 **系统管理 → 业务配置**：站点名称/简称、分页默认与上限、密码长度策略。
 保存即校验（服务端为准）、落库、热生效，重启不丢；参数含义与约束见 §3.2 表格。
 
+### 审计日志（admin+）
+
+侧边栏 **系统管理 → 审计日志**（`/system/audit-logs`）：倒序分页展示被审计接口的调用流水（操作人、方法、路径、HTTP 状态、耗时、IP）。
+
+审计是 **opt-in**，不是全局拦截——默认只有三个示例接口被审计：业务配置变更、删除用户、本人改密。要给别的接口加审计见 §5「加审计」。操作人存了用户名快照，删号后日志仍可读。
+
 ### 明暗主题
 
 右上角灯泡按钮切换，选择持久化（key `rtemp-theme`），登录页也可切换。
@@ -169,6 +175,19 @@ rtemp/
 2. `api/mod.rs` 挂载：仅需登录态 → `plain_authed`；要角色门槛 → 新开一组路由，**层序必须** `.route_layer(auth_layer)` 在内、`.layer(required_role(Role::X))` 在外（写反则角色判定被整体跳过，见 [AUTH.md](AUTH.md) §3）；
 3. DTO 用 `validator` derive，`ValidationErrors` 会自动转 40000；
 4. 同步更新 `docs/API.md` 与前端 `api/types.ts`。
+
+### 加审计（给某个接口开审计）
+
+在 `api/mod.rs` 给目标 MethodRouter 挂 `audit_layer` 即可，去掉即关（默认不审计任何接口）：
+
+```rust
+// 整个方法审计
+.route("/biz-config", get(biz_config::get).put(biz_config::put.layer(audit_layer.clone())))
+// 只审计某个方法（如仅删除、不审计编辑）
+.route("/users/{id}", put(users::update).delete(users::remove.layer(audit_layer.clone())))
+```
+
+`audit_layer` 记录 操作人 / 方法 / 路由路径 / HTTP 状态 / 耗时 / IP，失败请求也记。必须挂在 `auth_layer` 之内（读 `AuthUser`），对具体接口 `.layer(...)` 天然满足。详见 [DB.md](DB.md) §9。
 
 ### 加角色
 

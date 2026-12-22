@@ -12,7 +12,7 @@ mod state;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use crate::repo::{BizStore, UserRepo};
+use crate::repo::{AuditStore, BizStore, UserRepo};
 
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
@@ -33,7 +33,7 @@ async fn main() {
 
     // 启动时序（docs/DB.md §2）：连接 → 迁移 → 种子 → 加载业务配置
     #[cfg(not(feature = "memory-store"))]
-    let (users, biz_store, biz) = {
+    let (users, biz_store, biz, audit) = {
         let pool = sqlx::postgres::PgPoolOptions::new()
             .max_connections(10)
             .acquire_timeout(std::time::Duration::from_secs(5))
@@ -44,18 +44,20 @@ async fn main() {
         repo::seed_users(&pool).await.expect("种子账号写入失败");
         let store: Arc<dyn BizStore> = Arc::new(repo::PgBizStore::new(pool.clone()));
         let biz = store.load(&biz_defaults).await.expect("业务配置加载失败");
-        let users: Arc<dyn UserRepo> = Arc::new(repo::PgUserStore::new(pool));
-        (users, store, biz)
+        let users: Arc<dyn UserRepo> = Arc::new(repo::PgUserStore::new(pool.clone()));
+        let audit: Arc<dyn AuditStore> = Arc::new(repo::PgAuditStore::new(pool));
+        (users, store, biz, audit)
     };
 
     // --features memory-store：无库开发模式，数据仅存进程内（docs/DB.md §6）
     #[cfg(feature = "memory-store")]
-    let (users, biz_store, biz) = {
+    let (users, biz_store, biz, audit) = {
         tracing::warn!("memory-store 模式：用户与业务配置不落库，重启丢失");
         let store: Arc<dyn BizStore> = Arc::new(repo::memory::MemBizStore);
         let biz = store.load(&biz_defaults).await.expect("业务配置加载失败");
         let users: Arc<dyn UserRepo> = Arc::new(repo::memory::MemUserStore::seed());
-        (users, store, biz)
+        let audit: Arc<dyn AuditStore> = Arc::new(repo::memory::MemAuditStore::default());
+        (users, store, biz, audit)
     };
 
     let state = state::AppState::new(
@@ -63,6 +65,7 @@ async fn main() {
         biz_config::SharedBiz::new(biz),
         users,
         biz_store,
+        audit,
         std::sync::Arc::new(rate::LoginLimiter::default()),
     );
     tracing::info!(site = %state.biz.read().site.name, "business config loaded");

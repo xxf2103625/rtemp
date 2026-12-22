@@ -1,3 +1,4 @@
+mod audit;
 mod auth;
 mod biz_config;
 mod health;
@@ -6,6 +7,7 @@ mod users;
 
 use axum::Router;
 use axum::extract::Request;
+use axum::handler::Handler;
 use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -28,13 +30,20 @@ async fn api_not_found() -> Response {
 
 pub fn router(state: AppState) -> Router {
     let auth_layer = axum::middleware::from_fn_with_state(state.clone(), guard::auth_middleware);
+    // opt-in 审计层：默认不启用，只有显式 `.layer(audit_layer)` 的接口才记审计。
+    // 挂在具体接口上（见下方标注「审计」处）；去掉 `.layer(...)` 即关闭该接口审计。
+    let audit_layer = axum::middleware::from_fn_with_state(state.clone(), audit::audit_layer);
 
     // 登录态接口：单一全局鉴权中间件（docs/AUTH.md §3）
     let plain_authed = Router::new()
         .route("/auth/logout", post(auth::logout))
         .route("/auth/me", get(auth::me))
         .route("/auth/policy", get(auth::policy))
-        .route("/auth/password", axum::routing::put(auth::change_password))
+        // 审计示例：改密挂 audit_layer（route 层在 auth 之内，可读 AuthUser）
+        .route(
+            "/auth/password",
+            axum::routing::put(auth::change_password).layer(audit_layer.clone()),
+        )
         .route("/auth/profile", axum::routing::put(auth::update_profile))
         .route("/roles", get(meta::roles))
         .route("/dashboard/summary", get(meta::summary))
@@ -47,13 +56,20 @@ pub fn router(state: AppState) -> Router {
         .route("/users", get(users::list).post(users::create))
         .route(
             "/users/{id}",
-            axum::routing::put(users::update).delete(users::remove),
+            // 审计示例：仅删除操作挂 audit_layer（编辑不审计）
+            axum::routing::put(users::update)
+                .delete(users::remove.layer(audit_layer.clone())),
         )
         .route(
             "/users/{id}/password",
             axum::routing::put(users::reset_password),
         )
-        .route("/biz-config", get(biz_config::get).put(biz_config::put))
+        // 审计示例：业务配置变更挂 audit_layer（GET 不审计）
+        .route(
+            "/biz-config",
+            get(biz_config::get).put(biz_config::put.layer(audit_layer.clone())),
+        )
+        .route("/audit-logs", get(audit::list))
         .route_layer(auth_layer)
         .layer(guard::required_role(Role::Admin));
 
@@ -168,8 +184,8 @@ mod http_tests {
     use crate::auth::jwt;
     use crate::biz_config::SharedBiz;
     use crate::config::Config;
-    use crate::repo::memory::{MemBizStore, MemUserStore};
-    use crate::repo::{BizStore, UserRepo};
+    use crate::repo::memory::{MemAuditStore, MemBizStore, MemUserStore};
+    use crate::repo::{AuditStore, BizStore, UserRepo};
     use crate::state::AppState;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
@@ -181,12 +197,14 @@ mod http_tests {
         let (config, biz_defaults) = Config::load().unwrap();
         let users: std::sync::Arc<dyn UserRepo> = std::sync::Arc::new(MemUserStore::seed());
         let biz_store: std::sync::Arc<dyn BizStore> = std::sync::Arc::new(MemBizStore);
+        let audit: std::sync::Arc<dyn AuditStore> = std::sync::Arc::new(MemAuditStore::default());
         let biz = biz_store.load(&biz_defaults).await.unwrap();
         let state = AppState::new(
             config,
             SharedBiz::new(biz),
             users,
             biz_store,
+            audit,
             std::sync::Arc::new(crate::rate::LoginLimiter::default()),
         );
         let app = router(state.clone());
@@ -507,5 +525,67 @@ mod http_tests {
         assert_eq!(rec.nickname, "改名");
         assert_eq!(rec.avatar.as_deref(), Some("/avatars/a03.svg"));
         assert_eq!(rec.roles, vec![Role::Viewer]);
+    }
+
+    /// opt-in 审计：只有挂了 audit_layer 的接口写审计；非审计接口不记；
+    /// 错误响应也记（审计看的是"谁试过什么"，不只是成功）。
+    #[tokio::test]
+    async fn audit_opt_in_records_only_audited_routes() {
+        let (app, state) = app().await;
+        let auth = format!("Bearer {}", token_for(&state, "admin").await);
+        let get = |uri: &'static str, auth: String| {
+            Request::builder()
+                .uri(uri)
+                .header("authorization", auth)
+                .body(Body::empty())
+                .unwrap()
+        };
+
+        // 基线：空
+        let (_, j) = body_json(&app, get("/api/audit-logs", auth.clone())).await;
+        assert_eq!(j["data"]["total"], 0);
+
+        // 命中审计接口：改密（PUT /auth/password）
+        let req = Request::builder()
+            .method("PUT")
+            .uri("/api/auth/password")
+            .header("content-type", "application/json")
+            .header("authorization", auth.clone())
+            .body(Body::from(
+                r#"{"old_password":"admin123","password":"newpass123"}"#,
+            ))
+            .unwrap();
+        let (status, _) = body_json(&app, req).await;
+        assert_eq!(status, StatusCode::OK);
+
+        // 命中非审计接口：GET /roles、GET /auth/me
+        let (s2, _) = body_json(&app, get("/api/roles", auth.clone())).await;
+        assert_eq!(s2, StatusCode::OK);
+        let (s3, _) = body_json(&app, get("/api/auth/me", auth.clone())).await;
+        assert_eq!(s3, StatusCode::OK);
+
+        // 只记了改密一条；GET 类不审计
+        let (_, j) = body_json(&app, get("/api/audit-logs", auth.clone())).await;
+        assert_eq!(j["data"]["total"], 1, "只审计显式挂 audit_layer 的接口");
+        let e = &j["data"]["list"][0];
+        assert_eq!(e["method"], "PUT");
+        // nest("/api") 会剥掉前缀，审计层记录的是路由路径（不含 /api 挂载前缀）
+        assert_eq!(e["path"], "/auth/password");
+        assert_eq!(e["status"], 200);
+        assert_eq!(e["actor_username"], "admin");
+
+        // 错误响应也记：坏 body 打审计接口 → 400，仍落一条
+        let bad = Request::builder()
+            .method("PUT")
+            .uri("/api/auth/password")
+            .header("content-type", "application/json")
+            .header("authorization", auth.clone())
+            .body(Body::from("{oops"))
+            .unwrap();
+        let (status, _) = body_json(&app, bad).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let (_, j) = body_json(&app, get("/api/audit-logs", auth)).await;
+        assert_eq!(j["data"]["total"], 2, "失败的审计接口调用也要记录");
+        assert_eq!(j["data"]["list"][0]["status"], 400, "倒序：最新在前");
     }
 }

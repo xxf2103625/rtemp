@@ -3,7 +3,7 @@ use std::sync::Arc;
 use crate::biz_config::SharedBiz;
 use crate::config::Config;
 use crate::rate::LoginLimiter;
-use crate::repo::{BizStore, UserRepo};
+use crate::repo::{AuditStore, BizStore, UserRepo};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -13,6 +13,8 @@ pub struct AppState {
     pub biz: SharedBiz,
     pub users: Arc<dyn UserRepo>,
     pub biz_store: Arc<dyn BizStore>,
+    /// 审计存储：仅被显式挂 audit_layer 的接口写入（docs/DB.md §9）
+    pub audit: Arc<dyn AuditStore>,
     /// 登录限流（按 IP，src/rate.rs）
     pub limiter: Arc<LoginLimiter>,
 }
@@ -23,6 +25,7 @@ impl AppState {
         biz: SharedBiz,
         users: Arc<dyn UserRepo>,
         biz_store: Arc<dyn BizStore>,
+        audit: Arc<dyn AuditStore>,
         limiter: Arc<LoginLimiter>,
     ) -> Self {
         Self {
@@ -30,6 +33,7 @@ impl AppState {
             biz,
             users,
             biz_store,
+            audit,
             limiter,
         }
     }
