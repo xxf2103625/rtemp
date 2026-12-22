@@ -4,6 +4,7 @@ import BasicLayout from "./BasicLayout";
 import Login from "../pages/Login";
 import Dashboard from "../pages/Dashboard";
 import Users from "../pages/system/Users";
+import BizConfig from "../pages/system/BizConfig";
 import NotFound from "../pages/NotFound";
 
 export const router = createBrowserRouter([
@@ -22,6 +23,7 @@ export const router = createBrowserRouter([
       { index: true, element: <Navigate to="/dashboard" replace /> },
       { path: "dashboard", element: <Dashboard /> },
       { path: "system/users", element: <Users /> },
+      { path: "system/biz-config", element: <BizConfig /> },
     ],
   },
   { path: "*", element: <NotFound /> },

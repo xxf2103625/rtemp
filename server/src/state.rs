@@ -1,19 +1,31 @@
 use std::sync::Arc;
 
+use crate::biz_config::SharedBiz;
 use crate::config::Config;
-use crate::repo::UserStore;
+use crate::repo::{BizStore, UserRepo};
 
 #[derive(Clone)]
 pub struct AppState {
+    /// 运行时/基础设施配置（RTP_* 环境变量）
     pub config: Arc<Config>,
-    pub users: Arc<UserStore>,
+    /// 业务共享配置（事实源 `biz_config` 表，docs/DB.md §4），UI 保存后热替换
+    pub biz: SharedBiz,
+    pub users: Arc<dyn UserRepo>,
+    pub biz_store: Arc<dyn BizStore>,
 }
 
 impl AppState {
-    pub fn new(config: Config) -> Self {
+    pub fn new(
+        config: Config,
+        biz: SharedBiz,
+        users: Arc<dyn UserRepo>,
+        biz_store: Arc<dyn BizStore>,
+    ) -> Self {
         Self {
             config: Arc::new(config),
-            users: Arc::new(UserStore::seed()),
+            biz,
+            users,
+            biz_store,
         }
     }
 }

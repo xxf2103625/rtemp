@@ -55,6 +55,7 @@ pub async fn login(
     let rec = state
         .users
         .verify_login(&body.username, &body.password)
+        .await?
         .ok_or_else(|| AppError::BadRequest(BAD_CREDENTIALS.to_string()))?;
     if rec.status == 0 {
         return Err(AppError::Forbidden("账号已停用".to_string()));
@@ -87,13 +88,14 @@ pub async fn me(
     let rec = state
         .users
         .find_by_id(user.id)
+        .await?
         .ok_or_else(|| AppError::Unauthorized(TOKEN_EXPIRED.to_string()))?;
     ok(UserMe::from(&rec))
 }
 
 #[derive(Debug, Deserialize, Validate)]
 pub struct ChangePasswordIn {
-    #[validate(length(min = 6, max = 64, message = "密码需 6-64 位"))]
+    /// 长度统一走 biz.check_password（业务共享配置）
     pub password: String,
 }
 
@@ -105,9 +107,11 @@ pub async fn change_password(
     Json(body): Json<ChangePasswordIn>,
 ) -> AppResult<Json<serde_json::Value>> {
     body.validate()?;
-    state.users.update(user.id, |rec| {
-        rec.password_hash = crate::repo::hash_password(&body.password);
-    });
+    state.biz.read().check_password(&body.password)?;
+    state
+        .users
+        .update_password(user.id, &crate::repo::hash_password(&body.password))
+        .await?;
     tracing::info!(id = %user.id, username = %user.username, "password changed by self");
     ok_empty()
 }

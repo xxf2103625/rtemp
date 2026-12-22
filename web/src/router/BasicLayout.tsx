@@ -35,7 +35,10 @@ export default function BasicLayout() {
             key: "/system",
             icon: <SettingOutlined />,
             label: "系统管理",
-            children: [{ key: "/system/users", label: "用户管理" }],
+            children: [
+              { key: "/system/users", label: "用户管理" },
+              { key: "/system/biz-config", label: "业务配置" },
+            ],
           },
         ]
       : []),

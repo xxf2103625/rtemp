@@ -25,6 +25,13 @@ export interface UserMe {
   created_at: string; // RFC3339
 }
 
+/** 业务共享配置（GET/PUT /api/biz-config，docs/DB.md §4） */
+export interface BizConfig {
+  site: { name: string; short_name: string };
+  pagination: { default_size: number; max_size: number };
+  password: { min_len: number; max_len: number };
+}
+
 /** 列表行，比 UserMe 多状态、少头像 */
 export interface UserRow {
   id: string;

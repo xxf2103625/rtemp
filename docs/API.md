@@ -36,7 +36,7 @@
 
 ### 分页
 
-入参 query：`page`（1 起，默认 1）、`size`（默认 20，上限 100）、`keyword`（可选，模糊匹配用户名/昵称）。
+入参 query：`page`（1 起，默认 1）、`size`（默认/上限取业务共享配置 `pagination.default_size` / `pagination.max_size`，出厂 20/100）、`keyword`（可选，模糊匹配用户名/昵称）。
 返回 `data = { "list": [...], "total": 42 }`。
 
 ### 通用资源结构
@@ -70,7 +70,7 @@ interface UserRow {      // 列表行，比 UserMe 多状态、少头像
 | 字段 | 规则 |
 | --- | --- |
 | username | 3–32 位，`[a-zA-Z0-9_]`，创建后不可改 |
-| password | 6–64 位，任意可见字符 |
+| password | 长度取业务共享配置 `password.min_len` / `max_len`（出厂 6–64），按字符计 |
 | nickname | 1–32 位 |
 | roles | 非空，元素必须落在 RoleCode 取值域内 |
 | status | 0 或 1 |
@@ -83,7 +83,7 @@ interface UserRow {      // 列表行，比 UserMe 多状态、少头像
 
 #### GET /api/health
 
-存活探针。→ `data: { "status": "ok", "version": "0.1.0" }`
+存活探针。→ `data: { "status": "ok", "version": "0.1.0", "name": "rtemp 后台管理" }`（`name` 取业务共享配置 `site.name`）
 
 #### POST /api/auth/login
 
@@ -116,6 +116,26 @@ interface UserRow {      // 列表行，比 UserMe 多状态、少头像
 ```
 
 → `data: null`。成功后前端应清会话跳登录（JWT 无状态，旧 token 自然过期）。
+
+### 业务配置（admin+）
+
+#### GET /api/biz-config
+
+当前**生效**业务配置（来源与优先级见 [DB.md](DB.md) §4）。
+
+```json
+// data
+{ "site": { "name": "rtemp 后台管理", "short_name": "rtemp" },
+  "pagination": { "default_size": 20, "max_size": 100 },
+  "password": { "min_len": 6, "max_len": 64 } }
+```
+
+#### PUT /api/biz-config
+
+全量替换（整段读-改-写）。→ `data` 为新的生效值。
+
+- 服务端校验：`site.name` 1–64、`short_name` 1–32；`pagination.default_size ≥ 1`、`max_size ≥ default_size`；`1 ≤ password.min_len ≤ max_len ≤ 128`。失败 → 40000（首条中文描述）。
+- 成功即落库（`biz_config` 表，记录 `updated_by`）并热生效，无需重启。DB 是业务配置唯一事实源，无 env/文件覆盖层（[DB.md](DB.md) §4）。
 
 #### GET /api/roles
 

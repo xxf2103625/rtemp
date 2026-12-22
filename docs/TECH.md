@@ -2,7 +2,7 @@
 
 > 2026-12-21 定稿。版本均为当日 crates.io / npm registry 最新稳定版。
 >
-> 文档索引：本文件（选型与环境）· [API.md](API.md)（接口契约）· [AUTH.md](AUTH.md)（role 级权限抽象设计）。
+> 文档索引：[USAGE.md](USAGE.md)（使用文档）· 本文件（选型与环境）· [API.md](API.md)（接口契约）· [AUTH.md](AUTH.md)（role 级权限抽象设计）· [DB.md](DB.md)（数据库设计）。
 
 ## 工具链
 
@@ -57,7 +57,7 @@ Node.js 官方支持状态（2026-12，新发布节奏：每年 4 月一个大�
 | tower-http | 0.7.1 | CORS、Trace、静态文件（生产托管前端产物） |
 | utoipa + swagger-ui | 6.0.0 | OpenAPI 文档 |
 | tracing / tracing-subscriber | 0.1.45 / 0.3.24 | 日志 |
-| dotenvy | 0.15.7 | 环境变量配置（RTP_ 前缀 + 默认值） |
+| dotenvy | 0.15.7 | 运行时配置（RTP_ 前缀环境变量 + 默认值） |
 | mimalloc | 0.1.52 | 全局分配器 |
 | chrono / uuid | 最新 | 时间 / 主键 |
 
@@ -94,12 +94,14 @@ rtemp/
 ├── server/          # Rust 单 crate（axum 服务）
 │   └── migrations/  # sqlx 迁移 + 种子数据
 ├── web/             # React 前端（pnpm workspace）
-├── docker-compose.yml  # 开发用 PostgreSQL 18
-└── docs/               # TECH.md / API.md / AUTH.md
+└── docs/            # TECH.md / API.md / AUTH.md / DB.md / USAGE.md
 ```
+
+数据库不带容器：本机 brew PostgreSQL 17（`brew services start postgresql@17`），
+建库命令见 USAGE §1；`--features memory-store` 可完全无库跑。
 
 ## 鉴权与 RBAC
 
 - 登录换 JWT（access token，默认 24h，模版不引入 refresh token）；claims 携带 `sub` + `roles`，鉴权全程无 DB。
 - 颗粒度为 role：角色是 Rust 代码级枚举（`super_admin / admin / viewer`，带 rank 层级），不落库、无动态权限表；设计见 [AUTH.md](AUTH.md)，接口约束见 [API.md](API.md)。
-- 数据库设计暂缓（本期只出契约不出 schema）；届时仅 `users` 等实体落库，角色字典仍由枚举生成。
+- 数据库已实现：[DB.md](DB.md)（`users` + `biz_config` 两表，sqlx migrate 启动期自动执行；角色仍为代码枚举不落库）。`--features memory-store` 切内存实现（单测/无库开发）。

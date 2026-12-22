@@ -1,0 +1,209 @@
+# rtemp 使用文档
+
+面向两类读者：直接使用本模版开发业务的开发者（第 1–5 节），以及部署运维（第 6–7 节）。
+
+## 1. 快速开始
+
+### 环境要求
+
+| 工具 | 版本 | 说明 |
+| --- | --- | --- |
+| Rust | stable 1.100+ | `rustup update stable` |
+| Node.js | ≥ 22.22，推荐 26 LTS | 下限来自 react-router 8 的 engines 约束，见 [TECH.md](TECH.md) |
+| pnpm | 10.x | `npm i -g pnpm@10`（Node 26 起不再内置 corepack） |
+
+需要 PostgreSQL 17+（推荐 brew 服务，无需容器）：
+
+```bash
+brew install postgresql@17 && brew services start postgresql@17
+# 建角色与库（与默认 RTP_DATABASE_URL 匹配）
+psql -d postgres -c "create role rtemp login password 'rtemp123' createdb" \
+  -c "create database rtemp owner rtemp"
+```
+
+后端启动自动执行迁移与种子（用户、业务配置）。无数据库时可用
+`cargo run --features memory-store`：数据仅存进程内、重启丢失，接口行为不变。
+
+### 启动
+
+```bash
+# 终端 1：后端，默认 http://localhost:8080（启动时自动迁移）
+cd server && cargo run
+
+# 终端 2：前端，默认 http://localhost:5173（/api 自动代理到 8080）
+cd web && pnpm install && pnpm dev
+```
+
+浏览器打开 `http://localhost:5173`。
+
+### 种子账号
+
+| 账号 | 密码 | 角色 | 能做什么 |
+| --- | --- | --- | --- |
+| admin | admin123 | super_admin | 全部功能 |
+| viewer | viewer123 | viewer | 仅仪表盘（看不到系统管理菜单，直连用户管理接口返回 403） |
+
+> 种子账号在每次启动时幂等写入（`insert ... on conflict do nothing`）：删掉的种子账号重启会回来，改过的不会被动。用户数据落库，重启不丢。
+
+## 2. 项目结构
+
+```tree
+rtemp/
+├── server/src/
+│   ├── main.rs            # 启动：tracing / 配置 / 监听 / 优雅停机
+│   ├── config.rs          # RTP_* 环境变量 → Config
+│   ├── biz_config.rs      # BizConfig + SharedBiz（热替换句柄）+ 校验
+│   ├── state.rs           # AppState（config + SharedBiz + dyn UserRepo + dyn BizStore）
+│   ├── error.rs           # AppError → 统一信封 + HTTP 状态码
+│   ├── respond.rs         # ok / ok_empty / PageData 信封助手
+│   ├── auth/
+│   │   ├── role.rs        # Role 枚举（rank 层级）——权限唯一事实源
+│   │   ├── access.rs      # Access trait：allows / max_rank
+│   │   ├── jwt.rs         # Claims：sub + username + roles + exp
+│   │   └── guard.rs       # AuthUser 提取器、required_role layer、auth_middleware
+│   ├── repo/              # mod: UserRepo/BizStore trait；pg: sqlx 实现；memory: 无库实现
+│   ├── migrations/        # 0001_init.sql：建表 + 业务配置默认值种子
+│   └── api/               # health / auth / meta / users / biz_config + 路由组装
+├── web/src/
+│   ├── api/               # types.ts 契约类型、http.ts axios 信封拦截
+│   ├── auth/role.ts       # RoleCode / ROLE_RANK / allows ——后端枚举的前端镜像
+│   ├── store/             # auth.ts（token+user，persist）、theme.ts（明暗，persist）
+│   ├── components/        # Auth（按钮级权限）、ThemeToggle、ChangePasswordModal
+│   ├── router/            # index 路由表、RequireAuth 守卫、BasicLayout 布局
+│   └── pages/             # Login / Dashboard / system/Users / NotFound
+└── docs/                  # TECH / API / AUTH / USAGE
+```
+
+## 3. 配置项（后端）
+
+后端配置分两套，边界清晰：
+
+- **运行时配置 `Config`**（`src/config.rs`）：进程怎么跑——端口、密钥、CORS、静态目录。只认环境变量，部署侧注入。
+- **业务共享配置 `BizConfig`**（`src/biz_config.rs`）：业务参数——站点名、分页、密码策略。内置默认值 < `server/config/biz.toml` < `BIZ_` 环境变量，启动期加载一次，业务模块经 `state.biz` 共享读取。
+
+### 3.1 运行时配置（环境变量，可写入 `server/.env`）
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `RTP_HOST` | `0.0.0.0` | 监听地址 |
+| `RTP_PORT` | `8080` | 监听端口 |
+| `RTP_DATABASE_URL` | `postgres://rtemp:rtemp123@localhost:5432/rtemp` | PostgreSQL 连接串 |
+| `RTP_JWT_SECRET` | `rtemp-dev-secret-change-me` | **生产必改**，HS256 签名密钥 |
+| `RTP_JWT_EXPIRES_SECS` | `86400` | token 有效期（秒） |
+| `RTP_CORS_ORIGINS` | `http://localhost:5173` | 允许的跨域来源，逗号分隔 |
+| `RTP_STATIC_DIR` | `../web/dist` | 前端产物目录，不存在则只暴露 API |
+| `RUST_LOG` | `rtemp_server=debug,tower_http=debug` | 日志过滤 |
+
+### 3.2 业务共享配置
+
+唯一事实源是 `biz_config` 表，**无 env/文件覆盖层**（设计依据见 [DB.md](DB.md) §4）。默认值随迁移建表写入；唯一编辑入口是页面 **系统管理 → 业务配置**（admin），保存即校验、落库、热生效，重启不丢。恢复出厂：删对应行后重启（按内置默认补插）。
+
+| section | 字段 | 默认 | 约束（服务端校验） |
+| --- | --- | --- | --- |
+| `site` | `name` / `short_name` | `rtemp 后台管理` / `rtemp` | 1–64 / 1–32 字符（`name` 即 `/api/health` 的 name） |
+| `pagination` | `default_size` / `max_size` | 20 / 100 | ≥1；`max_size ≥ default_size`（列表 size 缺省/钳制值） |
+| `password` | `min_len` / `max_len` | 6 / 64 | 1 ≤ min ≤ max ≤ 128，按字符计（中文=1，三条改密路径统一走 `biz.check_password`） |
+
+新增业务参数：`BizConfig` 加 section/字段 + `Default` 值（新 section 另加迁移种子行），handler 经 `state.biz` 读取；section 内加字段零迁移（jsonb 缺键回落默认）；未知字段反序列化直接报错（`deny_unknown_fields`），改错 key 不会静默失效。
+
+## 4. 功能使用说明
+
+### 登录与会话
+
+- 登录成功签发 JWT（24h），存 localStorage（key `rtemp-auth`），刷新页面自动恢复会话。
+- 任何请求 401/40100 都会自动清会话并跳转 `/login?redirect=原地址`，登录后回跳。
+- 角色编入 token：**改角色后需重新登录才生效**（模版无服务端会话表，JWT 无状态）。
+
+### 权限行为矩阵（role 颗粒度）
+
+角色层级 `viewer(1) < admin(2) < super_admin(3)`，判定 = 所持角色任一 rank ≥ 要求 rank。
+
+| 接口 | 要求 | 说明 |
+| --- | --- | --- |
+| `/api/health`、`POST /api/auth/login` | 公开 | |
+| `/api/auth/me`、`logout`、`PUT /auth/password`、`/api/roles`、`/api/dashboard/summary` | 任意登录态 | |
+| `/api/users` 全部 CRUD | admin+ | viewer 一律 403 |
+
+跨资源约束（handler 内判定，前端镜像同规则）：
+
+- 非 super_admin 对 super_admin 账号：列表不可见、单资源 404、变更操作 403。
+- 不能修改自己的角色（防自锁）、不能删除自己。
+- 授权不能超出自身角色等级；非 super 不能创建/授予 super_admin。
+- 重置他人密码：他人且角色不低于自己 → 403（super_admin 除外）。
+
+### 修改密码
+
+右上角用户名 → 修改密码 → 输入两次新密码。成功后**强制退出，用新密码重新登录**（旧 token 无法撤销，自然过期）。
+
+### 业务配置（admin+）
+
+侧边栏 **系统管理 → 业务配置**：站点名称/简称、分页默认与上限、密码长度策略。
+保存即校验（服务端为准）、落库、热生效，重启不丢；参数含义与约束见 §3.2 表格。
+
+### 明暗主题
+
+右上角灯泡按钮切换，选择持久化（key `rtemp-theme`），登录页也可切换。
+
+## 5. 开发指南
+
+### 加页面（前端）
+
+1. `pages/` 下新建组件；
+2. `router/index.tsx` 的布局子路由注册 path；
+3. `router/BasicLayout.tsx` 的 `items` 加菜单项，需要角色门槛的用 `allows(roles, "admin")` 控制显隐；
+4. 按钮级权限包 `<Auth roles={["admin"]}>`。
+
+### 加接口（后端）
+
+1. `api/` 下写 handler，返回 `ok(data)` / `ok_empty()`，错误用 `AppError` 五变体；
+2. `api/mod.rs` 挂载：仅需登录态 → `plain_authed`；要角色门槛 → 新开一组路由，**层序必须** `.route_layer(auth_layer)` 在内、`.layer(required_role(Role::X))` 在外（写反则角色判定被整体跳过，见 [AUTH.md](AUTH.md) §3）；
+3. DTO 用 `validator` derive，`ValidationErrors` 会自动转 40000；
+4. 同步更新 `docs/API.md` 与前端 `api/types.ts`。
+
+### 加角色
+
+1. `server/src/auth/role.rs`：`Role` 加枚举分支 + `rank/code/name`（match 穷尽会提示所有必改处）；
+2. `web/src/auth/role.ts`：`RoleCode` 与 `ROLE_RANK` 同步加（手工镜像，两边必须同改）；
+3. 前端展示用的角色中文名走 `GET /api/roles` 字典，无需硬编码。
+
+### 前端请求约定
+
+`api.get/post/put/delete<T>(url, ...)` 已拆信封直接返回 `data`；`code != 0` 会弹 message 并 reject，业务代码只需处理成功分支与 `isPending/isError`（react-query）。
+
+## 6. 构建与部署
+
+```bash
+# 1. 前端产物
+cd web && pnpm build            # 输出 web/dist
+
+# 2. 后端二进制（自动托管 ../web/dist，含 SPA fallback）
+cd server && cargo build --release
+RTP_JWT_SECRET=<强随机> ./target/release/rtemp-server
+```
+
+单二进制即整站：`http://<host>:8080` 同时提供页面与 API，无跨域问题（此时 `RTP_CORS_ORIGINS` 可留空）。`RTP_STATIC_DIR` 指到别处的产物目录亦可。
+
+生产检查单：
+
+- [ ] `RTP_JWT_SECRET` 已换强随机值
+- [ ] 种子账号 admin 密码已改（登录后可直接改密）
+- [ ] `RUST_LOG=rtemp_server=info` 降噪
+
+## 7. 测试
+
+```bash
+cd server && cargo test     # 权限抽象单测（role serde / allows 边界 / 哈希往返）
+cd server && cargo clippy   # lint
+cd web && pnpm build        # tsc 类型检查 + 构建，等价前端 CI 检查
+```
+
+## 8. 常见问题
+
+| 现象 | 原因与解法 |
+| --- | --- |
+| `pnpm install` 报 engine 不满足 | Node < 22.22（react-router 8 约束），升级 Node |
+| 端口占用 | 后端 `RTP_PORT=8081`；前端 `pnpm dev --port 5174` 并同步 `RTP_CORS_ORIGINS` |
+| 登录后接口全 401 | `RTP_JWT_SECRET` 中途改过，旧 token 验签失败，清 localStorage 重登 |
+| 暗色主题四周白边 | 自定义全局样式覆盖了 `html/body` 底色（antd 变量作用域不含 body），参考 `web/src/styles/global.css` |
+| 启动报"数据库连接失败" | PG 未启动或连接串不对：`brew services list` 确认 `postgresql@17 started`；或临时 `cargo run --features memory-store` |
+| 415 Expected request with Content-Type | 手搓 curl 忘了 `-H 'Content-Type: application/json'`，前端 axios 无此问题 |

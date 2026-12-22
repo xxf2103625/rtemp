@@ -3,6 +3,10 @@ name = "rtemp-server"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+# 无库开发模式：用户与业务配置仅存进程内（docs/DB.md §6）
+memory-store = []
+
 [dependencies]
 axum = "0.8.9"
 tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "signal"] }
@@ -19,5 +23,7 @@ tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 thiserror = "2"
 anyhow = "1"
+sqlx = { version = "0.9.1", features = ["runtime-tokio", "tls-rustls", "postgres", "chrono", "uuid", "json", "migrate"] }
+async-trait = "0.1"
 dotenvy = "0.15.7"
 mimalloc = "0.1.52"

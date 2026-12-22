@@ -1,0 +1,399 @@
+//! PostgreSQL 实现：sqlx runtime 查询（构建期不要求数据库在线，docs/TECH.md）。
+
+use async_trait::async_trait;
+use sqlx::postgres::{PgPool, PgRow};
+use sqlx::{AssertSqlSafe, Row};
+use uuid::Uuid;
+
+use crate::auth::Role;
+use crate::biz_config::BizConfig;
+use crate::error::{AppError, AppResult};
+use crate::repo::{BizStore, UserRec, UserRepo, hash_password, verify_password};
+
+const USER_COLS: &str =
+    "id, username, nickname, avatar, password_hash, roles, status, created_at, updated_at";
+
+pub struct PgUserStore {
+    pool: PgPool,
+}
+
+impl PgUserStore {
+    pub fn new(pool: PgPool) -> Self {
+        Self { pool }
+    }
+}
+
+fn row_to_rec(row: &PgRow) -> AppResult<UserRec> {
+    let codes: Vec<String> = row.try_get("roles")?;
+    let mut roles = Vec::with_capacity(codes.len());
+    for c in &codes {
+        roles.push(
+            Role::parse(c)
+                .ok_or_else(|| AppError::Internal(anyhow::anyhow!("数据库中未知角色码: {c}")))?,
+        );
+    }
+    Ok(UserRec {
+        id: row.try_get("id")?,
+        username: row.try_get("username")?,
+        nickname: row.try_get("nickname")?
+        ,
+        avatar: row.try_get("avatar")?,
+        password_hash: row.try_get("password_hash")?,
+        roles,
+        status: row.try_get::<i16, _>("status")? as i8,
+        created_at: row.try_get("created_at")?,
+        updated_at: row.try_get("updated_at")?,
+    })
+}
+
+/// LIKE 元字符转义（PG 默认转义符即反斜杠）；keyword 原文绑定，SQL 侧拼 `%$n%`
+fn like_escape(kw: &str) -> String {
+    kw.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
+}
+
+fn is_unique_violation(e: &sqlx::Error) -> bool {
+    matches!(
+        e,
+        sqlx::Error::Database(d) if d.code().as_deref() == Some("23505")
+    )
+}
+
+// format! 拼入的列名/条件全部来自本文件常量，无外部输入；
+// sqlx 0.9 动态 SQL 需显式 AssertSqlSafe 标记审计。
+
+#[async_trait]
+impl UserRepo for PgUserStore {
+    async fn find_by_username(&self, username: &str) -> AppResult<Option<UserRec>> {
+        let row = sqlx::query(AssertSqlSafe(format!(
+            "select {USER_COLS} from users where username = $1"
+        )))
+        .bind(username)
+        .fetch_optional(&self.pool)
+        .await?;
+        row.map(|r| row_to_rec(&r)).transpose()
+    }
+
+    async fn find_by_id(&self, id: Uuid) -> AppResult<Option<UserRec>> {
+        let row = sqlx::query(AssertSqlSafe(format!(
+            "select {USER_COLS} from users where id = $1"
+        )))
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await?;
+        row.map(|r| row_to_rec(&r)).transpose()
+    }
+
+    async fn page(
+        &self,
+        keyword: &str,
+        page: u32,
+        size: u32,
+        exclude_super: bool,
+    ) -> AppResult<(Vec<UserRec>, u64)> {
+        let cond = "where ($1 = '' or username ilike '%'||$1||'%' or nickname ilike '%'||$1||'%') \
+                    and (not $2 or not roles && array['super_admin']::text[])";
+        let kw = like_escape(keyword);
+        let total: i64 =
+            sqlx::query_scalar(AssertSqlSafe(format!("select count(*) from users {cond}")))
+                .bind(&kw)
+                .bind(exclude_super)
+                .fetch_one(&self.pool)
+                .await?;
+        let rows = sqlx::query(AssertSqlSafe(format!(
+            "select {USER_COLS} from users {cond} order by created_at desc, id limit $3 offset $4"
+        )))
+        .bind(&kw)
+        .bind(exclude_super)
+        .bind(size as i64)
+        .bind(i64::from(page - 1) * i64::from(size))
+        .fetch_all(&self.pool)
+        .await?;
+        Ok((rows.iter().map(row_to_rec).collect::<AppResult<_>>()?, total as u64))
+    }
+
+    async fn total(&self) -> AppResult<u64> {
+        let n: i64 = sqlx::query_scalar("select count(*) from users")
+            .fetch_one(&self.pool)
+            .await?;
+        Ok(n as u64)
+    }
+
+    async fn insert(&self, rec: UserRec) -> AppResult<Uuid> {
+        let id = if rec.id.is_nil() {
+            Uuid::new_v4()
+        } else {
+            rec.id
+        };
+        let codes: Vec<String> = rec.roles.iter().map(|r| r.code().to_string()).collect();
+        let result = sqlx::query(
+            "insert into users (id, username, nickname, avatar, password_hash, roles, status) \
+             values ($1, $2, $3, $4, $5, $6, $7) returning id",
+        )
+        .bind(id)
+        .bind(&rec.username)
+        .bind(&rec.nickname)
+        .bind(&rec.avatar)
+        .bind(&rec.password_hash)
+        .bind(&codes)
+        .bind(rec.status as i16)
+        .fetch_one(&self.pool)
+        .await;
+        match result {
+            Ok(row) => Ok(row.try_get("id")?),
+            // 唯一约束兜并发创建（docs/DB.md §3）
+            Err(e) if is_unique_violation(&e) => {
+                Err(AppError::Conflict("用户名已存在".to_string()))
+            }
+            Err(e) => Err(AppError::Internal(e.into())),
+        }
+    }
+
+    async fn update_profile(
+        &self,
+        id: Uuid,
+        nickname: &str,
+        roles: &[Role],
+        status: i8,
+    ) -> AppResult<()> {
+        let codes: Vec<String> = roles.iter().map(|r| r.code().to_string()).collect();
+        sqlx::query(
+            "update users set nickname = $2, roles = $3, status = $4, updated_at = now() \
+             where id = $1",
+        )
+        .bind(id)
+        .bind(nickname)
+        .bind(&codes)
+        .bind(status as i16)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    async fn update_password(&self, id: Uuid, password_hash: &str) -> AppResult<()> {
+        sqlx::query("update users set password_hash = $2, updated_at = now() where id = $1")
+            .bind(id)
+            .bind(password_hash)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    async fn remove(&self, id: Uuid) -> AppResult<bool> {
+        let row = sqlx::query("delete from users where id = $1 returning id")
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await?;
+        Ok(row.is_some())
+    }
+
+    async fn verify_login(
+        &self,
+        username: &str,
+        password: &str,
+    ) -> AppResult<Option<UserRec>> {
+        let Some(rec) = self.find_by_username(username).await? else {
+            return Ok(None);
+        };
+        // argon2 校验是 CPU 密集（几十 ms），移出 async 上下文
+        let hash = rec.password_hash.clone();
+        let password = password.to_string();
+        let ok = tokio::task::spawn_blocking(move || verify_password(&password, &hash))
+            .await
+            .map_err(|e| AppError::Internal(e.into()))?;
+        Ok(ok.then_some(rec))
+    }
+}
+
+/// 种子账号（docs/DB.md §5）：argon2 哈希进程内计算，幂等可重复执行。
+pub async fn seed_users(pool: &PgPool) -> AppResult<()> {
+    for (username, password, nickname, role) in [
+        ("admin", "admin123", "超级管理员", "super_admin"),
+        ("viewer", "viewer123", "访客", "viewer"),
+    ] {
+        sqlx::query(
+            "insert into users (username, nickname, password_hash, roles) \
+             values ($1, $2, $3, array[$4]::text[]) on conflict (username) do nothing",
+        )
+        .bind(username)
+        .bind(nickname)
+        .bind(hash_password(password))
+        // 绑标量 + SQL 侧 array[]：直接绑 Vec 会被包成二维数组（实测）
+        .bind(role)
+        .execute(pool)
+        .await?;
+    }
+    Ok(())
+}
+
+pub struct PgBizStore {
+    pool: PgPool,
+}
+
+impl PgBizStore {
+    pub fn new(pool: PgPool) -> Self {
+        Self { pool }
+    }
+}
+
+#[async_trait]
+impl BizStore for PgBizStore {
+    async fn load(&self) -> AppResult<BizConfig> {
+        let defaults = BizConfig::default();
+        // 缺行补插兜底（手工删行/恢复出厂路径，docs/DB.md §4）
+        for (key, value) in defaults.sections() {
+            sqlx::query(
+                "insert into biz_config (key, value) values ($1, $2) on conflict (key) do nothing",
+            )
+            .bind(key)
+            .bind(&value)
+            .execute(&self.pool)
+            .await?;
+        }
+        let rows = sqlx::query("select key, value from biz_config").fetch_all(&self.pool).await?;
+        let mut cfg = defaults;
+        for row in &rows {
+            let key: String = row.try_get("key")?;
+            let value: serde_json::Value = row.try_get("value")?;
+            let bad =
+                |e: serde_json::Error| AppError::Internal(anyhow::anyhow!("业务配置 {key} 无效: {e}"));
+            match key.as_str() {
+                "site" => cfg.site = serde_json::from_value(value).map_err(bad)?,
+                "pagination" => cfg.pagination = serde_json::from_value(value).map_err(bad)?,
+                "password" => cfg.password = serde_json::from_value(value).map_err(bad)?,
+                // 高版本新增 section 回滚后残留：忽略不炸启动
+                other => tracing::warn!(key = other, "忽略未知业务配置行"),
+            }
+        }
+        Ok(cfg)
+    }
+
+    async fn save(&self, cfg: &BizConfig, by: Uuid) -> AppResult<()> {
+        for (key, value) in cfg.sections() {
+            sqlx::query(
+                "insert into biz_config (key, value, updated_by) values ($1, $2, $3) \
+                 on conflict (key) do update \
+                 set value = excluded.value, updated_at = now(), updated_by = excluded.updated_by",
+            )
+            .bind(key)
+            .bind(&value)
+            .bind(by)
+            .execute(&self.pool)
+            .await?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod pg_tests {
+    use super::*;
+    use crate::repo::new_rec;
+
+    /// 集成测试需本地库：RTP_TEST_DATABASE_URL=... cargo test -- --ignored
+    /// 会清空 users 测试行与 biz_config（开发库专用，勿指向生产）。
+    async fn test_pool() -> PgPool {
+        let url = std::env::var("RTP_TEST_DATABASE_URL")
+            .expect("需要 RTP_TEST_DATABASE_URL（本地开发库）");
+        let pool = PgPool::connect(&url).await.expect("连接测试库失败");
+        sqlx::migrate!().run(&pool).await.expect("迁移失败");
+        pool
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn user_repo_roundtrip() {
+        let pool = test_pool().await;
+        seed_users(&pool).await.unwrap();
+        seed_users(&pool).await.unwrap(); // 幂等
+        let repo = PgUserStore::new(pool.clone());
+
+        assert!(repo.verify_login("admin", "admin123").await.unwrap().is_some());
+        assert!(repo.verify_login("admin", "bad").await.unwrap().is_none());
+
+        let uname = format!("t_{}", &Uuid::new_v4().simple().to_string()[..16]);
+        let mut rec = new_rec();
+        rec.username = uname.clone();
+        rec.nickname = "测试号".into();
+        rec.password_hash = hash_password("pwd12345");
+        rec.roles = vec![Role::Admin];
+        let id = repo.insert(rec).await.unwrap();
+
+        let mut dup = new_rec();
+        dup.username = uname.clone();
+        dup.roles = vec![Role::Viewer];
+        assert!(matches!(repo.insert(dup).await, Err(AppError::Conflict(_))));
+
+        let (list, total) = repo.page(&uname, 1, 10, true).await.unwrap();
+        assert_eq!(total, 1);
+        assert_eq!(list[0].roles, vec![Role::Admin]);
+
+        // 非法角色码进不了库（CHECK 约束）
+        let bad = sqlx::query("insert into users (username, nickname, password_hash, roles) \
+                               values ('__chk__', 'x', 'x', array['nope']::text[])")
+            .execute(&pool)
+            .await;
+        assert!(bad.is_err(), "CHECK 必须拒绝未知角色码");
+
+        repo.update_profile(id, "改名", &[Role::Viewer], 0).await.unwrap();
+        let r = repo.find_by_id(id).await.unwrap().unwrap();
+        assert_eq!((r.nickname.as_str(), r.status), ("改名", 0));
+        assert_eq!(r.roles, vec![Role::Viewer]);
+
+        repo.update_password(id, &hash_password("newpwd1")).await.unwrap();
+        assert!(repo.verify_login(&uname, "newpwd1").await.unwrap().is_some());
+
+        assert!(repo.remove(id).await.unwrap());
+        assert!(!repo.remove(id).await.unwrap());
+        sqlx::query("delete from users where username = '__chk__'")
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn biz_store_load_save() {
+        let pool = test_pool().await;
+        seed_users(&pool).await.unwrap(); // updated_by FK 需要 admin 存在
+        let store = PgBizStore::new(pool.clone());
+        // 缺行补插：清表后 load 应回落默认
+        sqlx::query("delete from biz_config").execute(&pool).await.unwrap();
+        let cfg = store.load().await.unwrap();
+        assert_eq!(cfg.pagination.default_size, 20);
+        let seeded: i64 = sqlx::query_scalar("select count(*) from biz_config")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(seeded, 3, "补插必须写回三行");
+
+        // updated_by 有 FK：必须用真实用户 id
+        let admin_id: Uuid = sqlx::query_scalar("select id from users where username = 'admin'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let mut edited = cfg.clone();
+        edited.site.name = "改名测试".into();
+        edited.pagination.max_size = 55;
+        store.save(&edited, admin_id).await.unwrap();
+        let back = store.load().await.unwrap();
+        assert_eq!(back.site.name, "改名测试");
+        assert_eq!(back.pagination.max_size, 55);
+
+        // 未知 section 行：忽略不炸
+        sqlx::query("insert into biz_config (key, value) values ('future', '{}')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(store.load().await.unwrap().site.name, "改名测试");
+        // section JSON 未知字段：报错（deny_unknown_fields）
+        sqlx::query("update biz_config set value = '{\"name\":\"x\",\"short_name\":\"y\",\"bogus\":1}' where key = 'site'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(store.load().await.is_err());
+
+        // 还原开发库默认态
+        sqlx::query("delete from biz_config").execute(&pool).await.unwrap();
+        store.load().await.unwrap();
+    }
+}

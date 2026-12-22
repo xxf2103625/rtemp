@@ -1,4 +1,5 @@
 mod auth;
+mod biz_config;
 mod health;
 mod meta;
 mod users;
@@ -38,6 +39,7 @@ pub fn router(state: AppState) -> Router {
             axum::routing::put(users::update).delete(users::remove),
         )
         .route("/users/{id}/password", axum::routing::put(users::reset_password))
+        .route("/biz-config", get(biz_config::get).put(biz_config::put))
         .route_layer(auth_layer)
         .layer(guard::required_role(Role::Admin));
 

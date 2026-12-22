@@ -18,5 +18,5 @@ pub async fn roles() -> AppResult<Json<serde_json::Value>> {
 pub async fn summary(
     State(state): State<AppState>,
 ) -> AppResult<Json<serde_json::Value>> {
-    ok(json!({ "user_total": state.users.total() }))
+    ok(json!({ "user_total": state.users.total().await? }))
 }

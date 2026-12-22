@@ -46,10 +46,13 @@ pub struct PageQuery {
 }
 
 impl PageQuery {
-    /// page 1 起；size 默认 20、上限 100（docs/API.md 分页）
-    fn normalize(&self) -> (u32, u32) {
+    /// page 1 起；size 默认/上限取业务共享配置 pagination.*（docs/API.md 分页）
+    fn normalize(&self, biz: &crate::biz_config::BizConfig) -> (u32, u32) {
         let page = self.page.unwrap_or(1).max(1);
-        let size = self.size.unwrap_or(20).clamp(1, 100);
+        let size = self
+            .size
+            .unwrap_or(biz.pagination.default_size)
+            .clamp(1, biz.pagination.max_size);
         (page, size)
     }
 }
@@ -78,10 +81,11 @@ fn check_status(status: i8) -> AppResult<()> {
 }
 
 /// 加载目标账号。非 super_admin 对 super_admin 账号按"不可见"处理 → 404（API.md）
-fn load_target(state: &AppState, actor: &AuthUser, id: Uuid) -> AppResult<UserRec> {
+async fn load_target(state: &AppState, actor: &AuthUser, id: Uuid) -> AppResult<UserRec> {
     let rec = state
         .users
         .find_by_id(id)
+        .await?
         .ok_or_else(|| AppError::NotFound("用户不存在".to_string()))?;
     if !actor.is_super() && rec.roles.allows(Role::SuperAdmin) {
         return Err(AppError::NotFound("用户不存在".to_string()));
@@ -102,26 +106,15 @@ pub async fn list(
     Extension(user): Extension<AuthUser>,
     Query(q): Query<PageQuery>,
 ) -> AppResult<Json<serde_json::Value>> {
-    let (page, size) = q.normalize();
-    let keyword = q.keyword.unwrap_or_default();
-    let mut list = state.users.list();
-    if !user.is_super() {
-        list.retain(|r| !r.roles.allows(Role::SuperAdmin));
-    }
-    if !keyword.is_empty() {
-        let kw = keyword.to_lowercase();
-        list.retain(|r| {
-            r.username.to_lowercase().contains(&kw) || r.nickname.to_lowercase().contains(&kw)
-        });
-    }
-    let total = list.len() as u64;
-    let start = ((page - 1) as usize).saturating_mul(size as usize);
-    let list: Vec<UserRow> = list
-        .into_iter()
-        .skip(start)
-        .take(size as usize)
-        .map(|r| UserRow::from(&r))
-        .collect();
+    let biz = state.biz.read();
+    let (page, size) = q.normalize(&biz);
+    drop(biz);
+    // 过滤/排序/分页全部下推仓储（PG 版走 SQL，docs/DB.md §3）
+    let (rows, total) = state
+        .users
+        .page(&q.keyword.unwrap_or_default(), page, size, !user.is_super())
+        .await?;
+    let list: Vec<UserRow> = rows.iter().map(UserRow::from).collect();
     ok(PageData { list, total })
 }
 
@@ -131,7 +124,7 @@ pub struct CreateUserIn {
     pub username: String,
     #[validate(length(min = 1, max = 32, message = "昵称需 1-32 位"))]
     pub nickname: String,
-    #[validate(length(min = 6, max = 64, message = "密码需 6-64 位"))]
+    /// 长度不在 derive 里写死，统一走 biz.check_password（业务共享配置）
     pub password: String,
     pub roles: Vec<String>,
     pub status: i8,
@@ -148,6 +141,7 @@ pub async fn create(
             "用户名仅允许字母、数字、下划线".to_string(),
         ));
     }
+    state.biz.read().check_password(&body.password)?;
     check_status(body.status)?;
     let roles = parse_roles(&body.roles)?;
     // 非 super 不能创建含 super_admin 的账号；且授权不得超出自身角色
@@ -163,7 +157,7 @@ pub async fn create(
             ));
         }
     }
-    if state.users.find_by_username(&body.username).is_some() {
+    if state.users.find_by_username(&body.username).await?.is_some() {
         return Err(AppError::Conflict("用户名已存在".to_string()));
     }
     let mut rec = new_rec();
@@ -172,7 +166,8 @@ pub async fn create(
     rec.password_hash = crate::repo::hash_password(&body.password);
     rec.roles = roles;
     rec.status = body.status;
-    let id = state.users.insert(rec);
+    // 并发重名由 DB 唯一约束兜底（insert 内 23505 → 40900）
+    let id = state.users.insert(rec).await?;
     tracing::info!(id = %id, username = %body.username, by = %user.username, "user created");
     ok_empty()
 }
@@ -194,7 +189,7 @@ pub async fn update(
     body.validate()?;
     check_status(body.status)?;
     let id = Uuid::parse_str(&id).map_err(|_| AppError::NotFound("用户不存在".to_string()))?;
-    let target = load_target(&state, &user, id)?;
+    let target = load_target(&state, &user, id).await?;
     ensure_mutable(&user, &target)?;
 
     let roles = parse_roles(&body.roles)?;
@@ -205,22 +200,17 @@ pub async fn update(
         return Err(AppError::Forbidden("不能授予高于自身的角色".to_string()));
     }
 
-    let updated = state
+    state
         .users
-        .update(id, |rec| {
-            rec.nickname = body.nickname.clone();
-            rec.roles = roles.clone();
-            rec.status = body.status;
-        })
-        .expect("target exists");
+        .update_profile(id, &body.nickname, &roles, body.status)
+        .await?;
     tracing::info!(id = %id, by = %user.username, "user updated");
-    let _ = updated;
     ok_empty()
 }
 
 #[derive(Debug, Deserialize, Validate)]
 pub struct ResetPasswordIn {
-    #[validate(length(min = 6, max = 64, message = "密码需 6-64 位"))]
+    /// 长度统一走 biz.check_password
     pub password: String,
 }
 
@@ -231,16 +221,18 @@ pub async fn reset_password(
     Json(body): Json<ResetPasswordIn>,
 ) -> AppResult<Json<serde_json::Value>> {
     body.validate()?;
+    state.biz.read().check_password(&body.password)?;
     let id = Uuid::parse_str(&id).map_err(|_| AppError::NotFound("用户不存在".to_string()))?;
-    let target = load_target(&state, &user, id)?;
+    let target = load_target(&state, &user, id).await?;
     ensure_mutable(&user, &target)?;
     // 他人且角色不低于自己 → 拒绝（super 除外）；自己始终可改
     if !user.is_super() && id != user.id && target.roles.max_rank() >= user.max_rank() {
         return Err(AppError::Forbidden("无权重置该账号密码".to_string()));
     }
-    state.users.update(id, |rec| {
-        rec.password_hash = crate::repo::hash_password(&body.password);
-    });
+    state
+        .users
+        .update_password(id, &crate::repo::hash_password(&body.password))
+        .await?;
     tracing::info!(id = %id, by = %user.username, "password reset");
     ok_empty()
 }
@@ -254,9 +246,9 @@ pub async fn remove(
     if id == user.id {
         return Err(AppError::BadRequest("不能删除当前账号".to_string()));
     }
-    let target = load_target(&state, &user, id)?;
+    let target = load_target(&state, &user, id).await?;
     ensure_mutable(&user, &target)?;
-    state.users.remove(id);
+    state.users.remove(id).await?;
     tracing::info!(id = %id, username = %target.username, by = %user.username, "user deleted");
     ok_empty()
 }

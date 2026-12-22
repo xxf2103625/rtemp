@@ -4,9 +4,11 @@ Rust (axum) + React (antd) 后台管理模版。角色权限为代码级枚举�
 
 ## 文档
 
+- [docs/USAGE.md](docs/USAGE.md) — 使用文档（启动、配置、权限矩阵、扩展指南、部署）
 - [docs/TECH.md](docs/TECH.md) — 技术选型、工具链与运行环境
 - [docs/API.md](docs/API.md) — 接口契约
 - [docs/AUTH.md](docs/AUTH.md) — role 权限抽象设计
+- [docs/DB.md](docs/DB.md) — 数据库设计（users + biz_config，业务配置落库）
 
 ## 环境
 

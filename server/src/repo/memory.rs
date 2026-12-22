@@ -1,0 +1,210 @@
+//! 内存实现：单测与 `--features memory-store` 无库开发模式。
+
+use std::collections::HashMap;
+use std::sync::RwLock;
+
+use async_trait::async_trait;
+use uuid::Uuid;
+
+use crate::auth::{Access, Role};
+use crate::biz_config::BizConfig;
+use crate::error::{AppError, AppResult};
+use crate::repo::{BizStore, UserRec, UserRepo, hash_password, new_rec, verify_password};
+
+#[derive(Default)]
+struct Inner {
+    by_id: HashMap<Uuid, UserRec>,
+    name_index: HashMap<String, Uuid>,
+}
+
+#[derive(Default)]
+pub struct MemUserStore {
+    inner: RwLock<Inner>,
+}
+
+impl MemUserStore {
+    /// 种子账号与迁移 + `seed_users` 保持一致：
+    /// admin/admin123（super_admin）、viewer/viewer123（viewer）
+    pub fn seed() -> Self {
+        let store = Self::default();
+        for (username, password, nickname, role) in [
+            ("admin", "admin123", "超级管理员", Role::SuperAdmin),
+            ("viewer", "viewer123", "访客", Role::Viewer),
+        ] {
+            let rec = UserRec {
+                username: username.into(),
+                nickname: nickname.into(),
+                password_hash: hash_password(password),
+                roles: vec![role],
+                ..new_rec()
+            };
+            let id = Uuid::new_v4();
+            let mut inner = store.inner.write().unwrap();
+            inner.name_index.insert(rec.username.clone(), id);
+            inner.by_id.insert(id, rec);
+        }
+        store
+    }
+}
+
+#[async_trait]
+impl UserRepo for MemUserStore {
+    async fn find_by_username(&self, username: &str) -> AppResult<Option<UserRec>> {
+        let inner = self.inner.read().unwrap();
+        Ok(inner
+            .name_index
+            .get(username)
+            .and_then(|id| inner.by_id.get(id))
+            .cloned())
+    }
+
+    async fn find_by_id(&self, id: Uuid) -> AppResult<Option<UserRec>> {
+        Ok(self.inner.read().unwrap().by_id.get(&id).cloned())
+    }
+
+    async fn page(
+        &self,
+        keyword: &str,
+        page: u32,
+        size: u32,
+        exclude_super: bool,
+    ) -> AppResult<(Vec<UserRec>, u64)> {
+        let mut list: Vec<UserRec> = self
+            .inner
+            .read()
+            .unwrap()
+            .by_id
+            .values()
+            .filter(|r| !exclude_super || !r.roles.allows(Role::SuperAdmin))
+            .filter(|r| {
+                keyword.is_empty()
+                    || r.username.to_lowercase().contains(&keyword.to_lowercase())
+                    || r.nickname.to_lowercase().contains(&keyword.to_lowercase())
+            })
+            .cloned()
+            .collect();
+        // 与 PG 版一致：created_at desc, id 做 tiebreaker
+        list.sort_by(|a, b| b.created_at.cmp(&a.created_at).then(b.id.cmp(&a.id)));
+        let total = list.len() as u64;
+        let start = ((page - 1) as usize).saturating_mul(size as usize);
+        Ok((list.into_iter().skip(start).take(size as usize).collect(), total))
+    }
+
+    async fn total(&self) -> AppResult<u64> {
+        Ok(self.inner.read().unwrap().by_id.len() as u64)
+    }
+
+    async fn insert(&self, mut rec: UserRec) -> AppResult<Uuid> {
+        if rec.id.is_nil() {
+            rec.id = Uuid::new_v4();
+        }
+        let id = rec.id;
+        let mut inner = self.inner.write().unwrap();
+        if inner.name_index.contains_key(&rec.username) {
+            return Err(AppError::Conflict("用户名已存在".to_string()));
+        }
+        inner.name_index.insert(rec.username.clone(), id);
+        inner.by_id.insert(id, rec);
+        Ok(id)
+    }
+
+    async fn update_profile(
+        &self,
+        id: Uuid,
+        nickname: &str,
+        roles: &[Role],
+        status: i8,
+    ) -> AppResult<()> {
+        let mut inner = self.inner.write().unwrap();
+        if let Some(rec) = inner.by_id.get_mut(&id) {
+            rec.nickname = nickname.to_string();
+            rec.roles = roles.to_vec();
+            rec.status = status;
+            rec.updated_at = chrono::Utc::now();
+        }
+        Ok(())
+    }
+
+    async fn update_password(&self, id: Uuid, password_hash: &str) -> AppResult<()> {
+        let mut inner = self.inner.write().unwrap();
+        if let Some(rec) = inner.by_id.get_mut(&id) {
+            rec.password_hash = password_hash.to_string();
+            rec.updated_at = chrono::Utc::now();
+        }
+        Ok(())
+    }
+
+    async fn remove(&self, id: Uuid) -> AppResult<bool> {
+        let mut inner = self.inner.write().unwrap();
+        match inner.by_id.remove(&id) {
+            Some(rec) => {
+                inner.name_index.remove(&rec.username);
+                Ok(true)
+            }
+            None => Ok(false),
+        }
+    }
+
+    async fn verify_login(
+        &self,
+        username: &str,
+        password: &str,
+    ) -> AppResult<Option<UserRec>> {
+        let rec = self.find_by_username(username).await?;
+        Ok(rec.filter(|r| verify_password(password, &r.password_hash)))
+    }
+}
+
+#[derive(Default)]
+pub struct MemBizStore;
+
+#[async_trait]
+impl BizStore for MemBizStore {
+    async fn load(&self) -> AppResult<BizConfig> {
+        Ok(BizConfig::default())
+    }
+
+    async fn save(&self, _cfg: &BizConfig, _by: Uuid) -> AppResult<()> {
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hash_verify_roundtrip() {
+        let h = hash_password("admin123");
+        assert!(verify_password("admin123", &h), "verify own hash");
+        assert!(!verify_password("wrong", &h));
+    }
+
+    #[tokio::test]
+    async fn mem_biz_store_defaults_and_noop_save() {
+        let s = MemBizStore;
+        let cfg = s.load().await.unwrap();
+        assert_eq!(cfg.site.short_name, "rtemp");
+        // save 为 no-op：生效值由 SharedBiz 持有
+        s.save(&cfg, Uuid::new_v4()).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn seed_login_and_conflict() {
+        let s = MemUserStore::seed();
+        assert!(s.verify_login("admin", "admin123").await.unwrap().is_some());
+        assert!(s.verify_login("admin", "bad").await.unwrap().is_none());
+
+        let mut rec = new_rec();
+        rec.username = "admin".into();
+        rec.roles = vec![Role::Viewer];
+        match s.insert(rec).await {
+            Err(AppError::Conflict(_)) => {}
+            other => panic!("重名必须 40900, got {other:?}"),
+        }
+
+        let (list, total) = s.page("", 1, 10, true).await.unwrap();
+        assert_eq!(total, 1, "exclude_super 应隐藏 admin");
+        assert_eq!(list[0].username, "viewer");
+    }
+}

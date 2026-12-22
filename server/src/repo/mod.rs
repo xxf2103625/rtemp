@@ -1,13 +1,23 @@
-//! 内存用户存储（骨架阶段）：数据库设计暂缓后，此处换成 sqlx 实现，
-//! 方法签名即仓储接缝，调用方不动。
+//! 仓储接缝（docs/DB.md §6）：`UserRepo` / `BizStore` trait + 两套实现。
+//! - `pg`：sqlx runtime 查询，运行态默认。
+//! - `memory`：进程内实现，单测与 `--features memory-store` 无库开发用。
 
-use std::collections::HashMap;
-use std::sync::RwLock;
+// 默认运行态只用 PG；memory-store 下 pg 仅单测编译
+#[cfg(any(test, feature = "memory-store"))]
+pub(crate) mod memory;
+#[cfg(any(test, not(feature = "memory-store")))]
+mod pg;
 
+#[cfg(not(feature = "memory-store"))]
+pub use pg::{PgBizStore, PgUserStore, seed_users};
+
+use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
 use crate::auth::Role;
+use crate::biz_config::BizConfig;
+use crate::error::AppResult;
 
 #[derive(Debug, Clone)]
 pub struct UserRec {
@@ -21,121 +31,6 @@ pub struct UserRec {
     pub status: i8,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
-}
-
-#[derive(Default)]
-struct Inner {
-    by_id: HashMap<Uuid, UserRec>,
-    name_index: HashMap<String, Uuid>,
-}
-
-#[derive(Default)]
-pub struct UserStore {
-    inner: RwLock<Inner>,
-}
-
-pub fn hash_password(password: &str) -> String {
-    use argon2::{Argon2, PasswordHasher};
-
-    // argon2 0.6：内部自动生成随机 salt
-    Argon2::default()
-        .hash_password(password.as_bytes())
-        .expect("argon2 hash")
-        .to_string()
-}
-
-fn verify_password(password: &str, hash: &str) -> bool {
-    use argon2::{Argon2, PasswordHash, PasswordVerifier};
-
-    PasswordHash::new(hash)
-        .map(|parsed| {
-            Argon2::default()
-                .verify_password(password.as_bytes(), &parsed)
-                .is_ok()
-        })
-        .unwrap_or(false)
-}
-
-impl UserStore {
-    /// 种子账号（骨架演示用，DB 落地后随迁移写入）：
-    /// admin/admin123（super_admin）、viewer/viewer123（viewer）
-    pub fn seed() -> Self {
-        let store = Self::default();
-        store.insert(UserRec {
-            username: "admin".into(),
-            nickname: "超级管理员".into(),
-            password_hash: hash_password("admin123"),
-            roles: vec![Role::SuperAdmin],
-            ..new_rec()
-        });
-        store.insert(UserRec {
-            username: "viewer".into(),
-            nickname: "访客".into(),
-            password_hash: hash_password("viewer123"),
-            roles: vec![Role::Viewer],
-            ..new_rec()
-        });
-        store
-    }
-
-    pub fn find_by_username(&self, username: &str) -> Option<UserRec> {
-        let inner = self.inner.read().unwrap();
-        inner
-            .name_index
-            .get(username)
-            .and_then(|id| inner.by_id.get(id))
-            .cloned()
-    }
-
-    pub fn find_by_id(&self, id: Uuid) -> Option<UserRec> {
-        self.inner.read().unwrap().by_id.get(&id).cloned()
-    }
-
-    /// 全量快照，调用方负责过滤/排序/分页（数据量小，骨架够用）
-    pub fn list(&self) -> Vec<UserRec> {
-        let mut list: Vec<UserRec> = self.inner.read().unwrap().by_id.values().cloned().collect();
-        list.sort_by_key(|r| std::cmp::Reverse(r.created_at));
-        list
-    }
-
-    pub fn total(&self) -> u64 {
-        self.inner.read().unwrap().by_id.len() as u64
-    }
-
-    pub fn insert(&self, mut rec: UserRec) -> Uuid {
-        if rec.id.is_nil() {
-            rec.id = Uuid::new_v4();
-        }
-        let id = rec.id;
-        let mut inner = self.inner.write().unwrap();
-        inner.name_index.insert(rec.username.clone(), id);
-        inner.by_id.insert(id, rec);
-        id
-    }
-
-    pub fn update(&self, id: Uuid, f: impl FnOnce(&mut UserRec)) -> Option<UserRec> {
-        let mut inner = self.inner.write().unwrap();
-        let rec = inner.by_id.get_mut(&id)?;
-        f(rec);
-        rec.updated_at = Utc::now();
-        Some(rec.clone())
-    }
-
-    pub fn remove(&self, id: Uuid) -> bool {
-        let mut inner = self.inner.write().unwrap();
-        match inner.by_id.remove(&id) {
-            Some(rec) => {
-                inner.name_index.remove(&rec.username);
-                true
-            }
-            None => false,
-        }
-    }
-
-    pub fn verify_login(&self, username: &str, password: &str) -> Option<UserRec> {
-        let rec = self.find_by_username(username)?;
-        verify_password(password, &rec.password_hash).then_some(rec)
-    }
 }
 
 pub fn new_rec() -> UserRec {
@@ -153,28 +48,73 @@ pub fn new_rec() -> UserRec {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+pub fn hash_password(password: &str) -> String {
+    use argon2::{Argon2, PasswordHasher};
 
-    #[test]
-    fn hash_verify_roundtrip() {
-        let h = hash_password("admin123");
-        eprintln!("hash = {h}");
-        assert!(verify_password("admin123", &h), "verify own hash");
-        assert!(!verify_password("wrong", &h));
-    }
+    // argon2 0.6：内部自动生成随机 salt
+    Argon2::default()
+        .hash_password(password.as_bytes())
+        .expect("argon2 hash")
+        .to_string()
 }
 
-#[cfg(test)]
-mod seed_tests {
-    use super::*;
+pub(crate) fn verify_password(password: &str, hash: &str) -> bool {
+    use argon2::{Argon2, PasswordHash, PasswordVerifier};
 
-    #[test]
-    fn seed_login_works() {
-        let s = UserStore::seed();
-        let rec = s.find_by_username("admin");
-        assert!(rec.is_some(), "find_by_username failed");
-        assert!(s.verify_login("admin", "admin123").is_some(), "verify_login failed");
-    }
+    PasswordHash::new(hash)
+        .map(|parsed| {
+            Argon2::default()
+                .verify_password(password.as_bytes(), &parsed)
+                .is_ok()
+        })
+        .unwrap_or(false)
+}
+
+#[async_trait]
+pub trait UserRepo: Send + Sync {
+    async fn find_by_username(&self, username: &str) -> AppResult<Option<UserRec>>;
+    async fn find_by_id(&self, id: Uuid) -> AppResult<Option<UserRec>>;
+
+    /// 分页查询：keyword 模糊匹配 username/nickname；
+    /// `exclude_super` 隐藏 super_admin 账号（非 super 不可见，docs/API.md）。
+    /// 排序 `created_at desc, id`（id 做 tiebreaker 保证翻页稳定）。
+    async fn page(
+        &self,
+        keyword: &str,
+        page: u32,
+        size: u32,
+        exclude_super: bool,
+    ) -> AppResult<(Vec<UserRec>, u64)>;
+
+    async fn total(&self) -> AppResult<u64>;
+
+    /// 用户名冲突 → 40900（DB 唯一约束 / 内存索引兜底）。
+    async fn insert(&self, rec: UserRec) -> AppResult<Uuid>;
+
+    async fn update_profile(
+        &self,
+        id: Uuid,
+        nickname: &str,
+        roles: &[Role],
+        status: i8,
+    ) -> AppResult<()>;
+
+    async fn update_password(&self, id: Uuid, password_hash: &str) -> AppResult<()>;
+
+    async fn remove(&self, id: Uuid) -> AppResult<bool>;
+
+    /// 口令校验通过返回记录；否则 None（调用方统一报"用户名或密码错误"）。
+    async fn verify_login(&self, username: &str, password: &str)
+    -> AppResult<Option<UserRec>>;
+}
+
+#[async_trait]
+pub trait BizStore: Send + Sync {
+    /// 读全部 section 并与默认值合并；缺行按 `BizConfig::default()` 补插
+    /// （docs/DB.md §4）。内存实现直接返回默认。
+    async fn load(&self) -> AppResult<BizConfig>;
+
+    /// 整段 upsert 全部 section，记录编辑人。内存实现为 no-op
+    /// （生效值已由 `SharedBiz` 持有，进程内即时生效、重启丢失）。
+    async fn save(&self, cfg: &BizConfig, by: Uuid) -> AppResult<()>;
 }

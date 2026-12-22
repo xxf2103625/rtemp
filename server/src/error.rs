@@ -18,6 +18,9 @@ pub enum AppError {
     Conflict(String), // 40900
     #[error(transparent)]
     Internal(#[from] anyhow::Error), // 50000
+    /// 数据库故障：对外统一 50000，详情只进日志
+    #[error(transparent)]
+    Db(#[from] sqlx::Error), // 50000
 }
 
 impl AppError {
@@ -28,7 +31,7 @@ impl AppError {
             AppError::Forbidden(m) => (StatusCode::FORBIDDEN, 40300, m.clone()),
             AppError::NotFound(m) => (StatusCode::NOT_FOUND, 40400, m.clone()),
             AppError::Conflict(m) => (StatusCode::CONFLICT, 40900, m.clone()),
-            AppError::Internal(_) => (
+            AppError::Internal(_) | AppError::Db(_) => (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 50000,
                 "服务器开小差了".to_string(),
@@ -39,8 +42,10 @@ impl AppError {
 
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
-        if let AppError::Internal(e) = &self {
-            tracing::error!(error = %e, "internal error");
+        match &self {
+            AppError::Internal(e) => tracing::error!(error = %e, "internal error"),
+            AppError::Db(e) => tracing::error!(error = %e, "database error"),
+            _ => {}
         }
         let (status, code, msg) = self.parts();
         (status, Json(json!({ "code": code, "msg": msg, "data": null }))).into_response()
