@@ -162,25 +162,69 @@ pub fn router(state: AppState) -> Router {
     );
     // 请求 ID 贯穿（从外到内）：
     // 1. SetRequestId：上游网关/nginx 已带 X-Request-Id 就复用，没有才生成 UUID；
+    //    （normalize_request_id 在它外层，先把不合规的上游 id 摘掉再生成）
     // 2. Propagate：把同一个 id 回写响应头，前端提示能带上，用户报障一句话对上日志行；
     // 3. request_id_span：把 id 放进 tracing span，这条请求里所有日志（含 error.rs 报错、
     //    审计 spawn 出去的写入）自动带 rid，不必每个 handler 传参。
     app.layer(axum::middleware::from_fn(request_id_span))
         .layer(PropagateRequestIdLayer::x_request_id())
         .layer(SetRequestIdLayer::x_request_id(MakeRequestUuid))
+        // 后注册者在更外层，所以请求方向上它先跑：此时还没生成 UUID，只有上游带进来的
+        // 原始头，正好只校验外部输入
+        .layer(axum::middleware::from_fn(normalize_request_id))
 }
 
 /// 上传件命中即给一年缓存（UUID 文件名不会变内容）。404 不缓存：文件可能"先被请求
 /// 后被写入"，把未命中钉一年会永远看不到新文件。
+///
+/// **必须按路径判断**：`.layer()` 作用到它之前注册的所有路由，也就是 `/api/*` 也被
+/// 包进来了。API 是实时数据，而 HTTP 缓存键只有 URL（`Authorization` 不参与），给
+/// `/api/auth/me` 打 immutable 会把上一个人的身份与角色在同一个浏览器里钉一年。
 async fn immutable_on_success(req: Request, next: axum::middleware::Next) -> Response {
+    let immutable = req.uri().path().starts_with("/uploads/");
     let mut res = next.run(req).await;
-    if res.status().is_success() {
+    if immutable && res.status().is_success() {
         res.headers_mut().insert(
             header::CACHE_CONTROL,
             HeaderValue::from_static("public, max-age=31536000, immutable"),
         );
     }
     res
+}
+
+/// 上游 id 的长度上限：够放网关/链路的 trace id，又挡住"一个请求把 5 KB 字符串
+/// 写进它自己的每条日志并回显给前端"。
+const MAX_REQUEST_ID_LEN: usize = 64;
+
+/// 收敛客户端可自带的 `X-Request-Id`：这个值会被原样回显给前端（用户截图里就带）
+/// 并进这条请求的每一条日志，所以它虽然有用，却是外部输入。不在白名单字符集内、
+/// 或超过 [`MAX_REQUEST_ID_LEN`] 的一律当作没带，交给 SetRequestId 生成 UUID——
+/// 截断会让两个不同的上游 id 撞成一个，不如直接换一个。
+async fn normalize_request_id(mut req: Request, next: axum::middleware::Next) -> Response {
+    let usable = req
+        .headers()
+        .get("x-request-id")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|s| {
+            !s.is_empty()
+                && s.len() <= MAX_REQUEST_ID_LEN
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':'))
+        });
+    // 没带（多数请求）与带了但不合规都走到摘除；只有真摘掉一个坏值才记一句，
+    // 免得正常流量被 debug 日志刷屏
+    let dropped = if usable {
+        None
+    } else {
+        req.headers_mut().remove("x-request-id")
+    };
+    if let Some(prev) = dropped {
+        tracing::debug!(
+            value_len = prev.as_bytes().len(),
+            "忽略不合规的上游 X-Request-Id，改为服务端生成"
+        );
+    }
+    next.run(req).await
 }
 
 /// 把 X-Request-Id 绑进当前 span（缺头说明不走 router 的直连测试，用 `-` 占位）。
@@ -1001,6 +1045,62 @@ mod http_tests {
         // 清理测试落盘文件
         let name = url.rsplit('/').next().unwrap();
         let _ = std::fs::remove_file(std::path::Path::new(&state.config.upload_dir).join(name));
+    }
+
+    /// 一年 immutable 只能给内容不可变的上传件：`.layer()` 作用到它之前注册的全部
+    /// 路由，`/api/*` 要是也带上，换人登录后浏览器会拿上一个身份的 `/api/auth/me`
+    /// （HTTP 缓存键不含 Authorization）
+    #[tokio::test]
+    async fn api_responses_are_not_immutable_cached() {
+        let (app, _) = app().await;
+        for uri in ["/api/site", "/api/health", "/api/ready"] {
+            let resp = app
+                .clone()
+                .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::OK, "{uri}");
+            let cc = resp
+                .headers()
+                .get(axum::http::header::CACHE_CONTROL)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or_default()
+                .to_string();
+            assert!(
+                !cc.contains("immutable"),
+                "{uri} 是实时数据，不该带 immutable: {cc}"
+            );
+        }
+    }
+
+    /// 上游自带的 X-Request-Id 是外部输入（原样回显给前端、进这条请求的每条日志）：
+    /// 过长或字符集外的直接换成服务端 UUID，而不是截断——截断会让两个上游 id 撞成一个
+    #[tokio::test]
+    async fn oversized_upstream_request_id_is_replaced() {
+        let (app, _) = app().await;
+        let resp = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/site")
+                    .header("x-request-id", "L".repeat(5000))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let rid = resp
+            .headers()
+            .get("x-request-id")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default()
+            .to_string();
+        assert!(
+            rid.len() <= 64,
+            "过长的上游 id 应被换掉，实际长度 {}",
+            rid.len()
+        );
+        uuid::Uuid::parse_str(&rid)
+            .unwrap_or_else(|e| panic!("应是新生成的 UUID，实际 {rid:?}（{e}）"));
     }
 
     /// X-Request-Id 贯穿：没带就生成 UUID 并回写响应头；上游带了就原样复用（网关串联）

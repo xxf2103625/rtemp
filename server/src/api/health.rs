@@ -4,7 +4,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde_json::json;
 
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
 use crate::respond::ok;
 use crate::state::AppState;
 
@@ -17,12 +17,34 @@ pub async fn health() -> AppResult<axum::Json<serde_json::Value>> {
     ok(serde_json::json!({ "status": "ok" }))
 }
 
+/// 就绪探针的并发上限。它是公开接口且一次 HTTP 放大成一次 DB 往返：LB 探测间隔
+/// 配得过短、或外部直接扫这个路径时，几个 QPS 就能把出厂 10 连接的池整池占住，
+/// 鉴权请求跟着在池上排队。就绪状态本来也不需要并发确认。
+static READY_GATE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+
+/// 等许可的上限，与探测超时同量级。等不到就报未就绪：那时确实无法确认状态，
+/// 而 LB 摘掉一点流量后下一轮探测自然恢复（比让探测排到几十秒外安全）。
+const GATE_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
+
 /// 就绪探针 `GET /api/ready`（公开）：探一次数据库，失败给 503。
 ///
 /// 与 `/api/health` 的分工是给 LB 用的：库断了但进程还活着时，应该**摘流量**
 /// （请求打进来只会得到 500），而不是重启进程；滚动发布也要等这里变 200 再放量。
 pub async fn ready(State(state): State<AppState>) -> Response {
-    probe(state.users.ping().await).into_response()
+    let permit = tokio::time::timeout(GATE_WAIT, READY_GATE.acquire()).await;
+    match permit {
+        // 许可随 guard 在探测结束后释放，探测本身失败也不占着许可
+        Ok(Ok(permit)) => {
+            let res = state.users.ping().await;
+            drop(permit);
+            probe(res).into_response()
+        }
+        _ => probe(Err(AppError::Internal(anyhow::anyhow!(
+            "就绪探测排队超过 {} ms，探测并发过高",
+            GATE_WAIT.as_millis()
+        ))))
+        .into_response(),
+    }
 }
 
 /// 探测结果 → (状态码, 信封)。失败详情只进日志：响应体里不带连接串等内部信息，

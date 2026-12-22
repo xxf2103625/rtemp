@@ -174,6 +174,9 @@ rtemp/
 - 动作自带门槛：`enabled(rows)` 返回 false 就地禁用（如选中含当前账号时"批量删除"禁用，与后端"不能删除当前账号"同口径）；`confirm(rows)` 给出则点击先弹确认。
 - 勾选只在当前页有效，数据一换（翻页、换搜索词）自动清空，避免看不见的行被顺手批量掉；动作成功后清空勾选，失败保留以便重试。
 - 用户页的批量启用/停用/删除**逐条复用既有单条接口**（`Promise.allSettled` 汇总失败数并提示），权限判定、审计、业务校验全部原样生效，模板里不必多出第二套批量端点。
+- 逐条请求带 `silent`：失败不在拦截器里各弹一条提示（一页最多 100 条会铺满屏），只保留那一条汇总。
+- 批量参数取的是**列表快照**（`nickname`/`roles`/`status` 一起回写全量字段）：两个管理员同开一页时，后提交的一方会把另一方期间的修改写回旧值。要更强的并发语义就改成 PATCH 局部更新，模板阶段按快照口径用。
+- 确认弹层停留期间本页数据变了（翻页、换搜索词、别人删了人）会清空勾选，此时点「确认」只提示"勾选已清空"，不会把 0 行报成执行成功。
 
 ### 明暗主题
 
@@ -235,7 +238,8 @@ RTP_JWT_SECRET=<强随机> ./target/release/rtemp-server
 静态产物响应头由后端直接给好，不必再配 nginx：
 
 - **压缩**：最外层 `CompressionLayer`（gzip + brotli，级别 4）。实测整站首屏 12 个文件传输 351 kB（原文 ~1 MB）；级别不用各算法默认值（br 默认 11）是因为 300 kB 的 react chunk 压一次要 ~100ms CPU/请求。小响应由 tower-http 默认谓词跳过。
-- **缓存**：`/assets/*`（文件名带内容 hash）→ `public, max-age=31536000, immutable`；`index.html` 与 SPA 兜底路由 → `no-cache`（每次校验 ETag）。**这条是分包的前提**：index.html 若被缓存，部署后浏览器仍引用旧 hash 的 chunk，直接 404。
+- **缓存**：`/assets/*`（文件名带内容 hash）与 `/uploads/*`（UUID 文件名）→ `public, max-age=31536000, immutable`；`index.html` 与 SPA 兜底路由 → `no-cache`（每次校验 ETag）。**这条是分包的前提**：index.html 若被缓存，部署后浏览器仍引用旧 hash 的 chunk，直接 404。
+- **`/api/*` 一律不带 `Cache-Control`**：HTTP 缓存键只有 URL（`Authorization` 不参与），而 API 是实时数据。给 `/api/auth/me` 打 immutable 会让换人在同一浏览器登录后读到上一个身份，改过的昵称/配置/审计在浏览器里最长一年不可见——`http_tests::api_responses_are_not_immutable_cached` 钉住这条。
 - 前面真有 CDN/nginx 时，可改为构建期预压缩（`vite-plugin-compression` 出 `.br`/`.gz` + tower-http `precompressed` 特性），省掉每请求现压。
 
 生产检查单：

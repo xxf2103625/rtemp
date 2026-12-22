@@ -209,13 +209,21 @@ impl BizStore for MemBizStore {
 #[derive(Default)]
 pub struct MemAuditStore {
     entries: RwLock<Vec<AuditEntry>>,
+    /// 自增主键，与 PG 的 `bigserial` 同语义：**只增不回收**。用 `entries.len()` 生成
+    /// 会在 `purge_older_than` 之后回退复用 id，前端 `rowKey="id"` 立刻撞 key，
+    /// 也破坏了"内存版是 PG 版行为基线"这条约定。
+    next_id: std::sync::atomic::AtomicI64,
 }
 
 #[async_trait]
 impl AuditStore for MemAuditStore {
     async fn record(&self, rec: AuditRecord) -> AppResult<()> {
         let mut v = self.entries.write().unwrap();
-        let id = v.len() as i64 + 1;
+        // 在写锁内取号：id 顺序与插入顺序保持一致（过滤后的倒序排序依赖这一点）
+        let id = self
+            .next_id
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            + 1;
         v.push(AuditEntry {
             id,
             created_at: chrono::Utc::now(),
@@ -306,6 +314,17 @@ mod tests {
         assert_eq!(
             store.page(&AuditFilter::default(), 1, 10).await.unwrap().1,
             0
+        );
+
+        // 主键只增不回收（与 PG 的 bigserial 同口径）：清空后新增也不能回退复用 1 号，
+        // 否则前端 rowKey="id" 会与历史行撞 key
+        store.record(rec("/auth/password")).await.unwrap();
+        let (list, _) = store.page(&AuditFilter::default(), 1, 10).await.unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(
+            list[0].id, 2,
+            "purge 之后 id 必须继续递增，实际 {}",
+            list[0].id
         );
     }
 

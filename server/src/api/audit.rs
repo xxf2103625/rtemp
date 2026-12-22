@@ -12,6 +12,7 @@ use axum::extract::{Request, State};
 use axum::middleware::Next;
 use axum::response::Response;
 use serde::{Deserialize, Serialize};
+use tracing::Instrument;
 use uuid::Uuid;
 
 use chrono::{DateTime, TimeZone, Utc};
@@ -51,11 +52,18 @@ pub async fn audit_layer(State(state): State<AppState>, req: Request, next: Next
     // 代价：进程被强杀时可能丢最后几条审计；SIGTERM 优雅停机时未完成的写入会随
     // 任务 abort 丢弃（docs/USAGE.md §6）。审计本就低频挂载，丢几条优于每请求多等一次 RTT。
     let audit = state.audit.clone();
-    tokio::spawn(async move {
-        if let Err(e) = audit.record(rec).await {
-            tracing::warn!(error = %e, "审计写入失败");
+    // 显式带上当前 http span：`tokio::spawn` 不继承 tracing 的当前 span，不带的话
+    // "审计写入失败"这条 warn 就没有 rid=（而它正是文档承诺能按 rid 检索到的那条），
+    // 更糟的是可能落进 worker 线程上恰好 enter 的别人的 span 里。
+    let span = tracing::Span::current();
+    tokio::spawn(
+        async move {
+            if let Err(e) = audit.record(rec).await {
+                tracing::warn!(error = %e, "审计写入失败");
+            }
         }
-    });
+        .instrument(span),
+    );
     res
 }
 

@@ -139,6 +139,9 @@ pub async fn policy(State(state): State<AppState>) -> AppResult<Resp<serde_json:
             "default_size": biz.pagination.default_size,
             "max_size": biz.pagination.max_size,
         },
+        // 上传上限来自部署配置（RTP_UPLOAD_MAX_MB，1-20），下发给前端写文案，
+        // 否则前端硬编码的"≤ 2 MB"会在改过配置的部署里说谎
+        "upload": { "max_mb": state.config.upload_max_mb },
         "avatars": crate::repo::AVATARS,
     }))
 }
