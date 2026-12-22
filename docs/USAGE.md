@@ -181,7 +181,7 @@ rtemp/
 
 ### 加页面（前端）
 
-1. `pages/` 下新建组件（默认导出）；
+1. `pages/` 下新建组件（默认导出）；路由经 `router/index.tsx` 的 `page()` 注册即自带 `errorElement` 兜底（`RouteError`）——页面渲染抛错只替换内容区，布局与菜单保持可用，懒加载 chunk 因部署换代拉不到时提示重新加载；
 2. `router/index.tsx` 的布局子路由注册 path——布局子路由统一走 `lazy(() => import(...))` 做路由级分包（首屏不下发该页的 antd 组件），Suspense 兜底已在 `BasicLayout` 的 `<Outlet />` 上；`/login` 与 `*` 保持静态导入（首屏/兜底不该多一次往返）。
 3. `router/BasicLayout.tsx` 的 `items` 加菜单项，需要角色门槛的用 `allows(roles, "admin")` 控制显隐；
 4. 按钮级权限包 `<Auth roles={["admin"]}>`；
