@@ -4,7 +4,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde_json::json;
 
-use crate::error::{AppError, AppResult};
+use crate::error::AppResult;
 use crate::respond::ok;
 use crate::state::AppState;
 

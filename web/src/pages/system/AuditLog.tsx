@@ -1,8 +1,17 @@
 import { useState } from "react";
-import { Button, Space, Tag, type TableProps } from "antd";
-import { ReloadOutlined } from "@ant-design/icons";
+import {
+  Button,
+  DatePicker,
+  Input,
+  Select,
+  Space,
+  Tag,
+  type TableProps,
+} from "antd";
+import { ReloadOutlined, SearchOutlined } from "@ant-design/icons";
 import { useQuery } from "@tanstack/react-query";
-import dayjs from "dayjs";
+import { useSearchParams } from "react-router";
+import dayjs, { type Dayjs } from "dayjs";
 import { api } from "../../api/http";
 import type { AuditEntry, PageData } from "../../api/types";
 import { usePolicy } from "../../api/biz";
@@ -19,6 +28,10 @@ const METHOD_COLOR: Record<string, string> = {
   PATCH: "purple",
 };
 
+const METHOD_OPTIONS = Object.keys(METHOD_COLOR).map((m) => ({ value: m, label: m }));
+
+const FILTER_KEYS = ["actor", "method", "path", "from", "to"] as const;
+
 function statusColor(status: number): string {
   if (status >= 500) return "red";
   if (status >= 400) return "orange";
@@ -26,17 +39,69 @@ function statusColor(status: number): string {
   return "green";
 }
 
+/**
+ * 审计流水：倒序分页 + 过滤（操作人 / 方法 / 路径 / 时间范围）。
+ *
+ * 筛选条件与页码全部放在 URL query 里（`?method=DELETE&from=…`）：排障时经常要把
+ * "某个人的某段时间"这个视图发给同事，能直接复制链接就不必让对方再点一遍。
+ * 时间用 RFC3339（带 Z）下发，日期选择器选的是本地日界，转换后语义不歧义。
+ */
 export default function AuditLog() {
   const { data: policy } = usePolicy();
+  const [params, setParams] = useSearchParams();
 
-  const [page, setPage] = useState(1);
-  const [size, setSize] = useState(policy?.pagination.default_size ?? 20);
+  const page = Number(params.get("page") ?? 1) || 1;
+  const size = Number(params.get("size") ?? policy?.pagination.default_size ?? 20) || 20;
+  const actor = params.get("actor") ?? "";
+  const method = params.get("method") ?? undefined;
+  const path = params.get("path") ?? "";
+  const from = params.get("from") ?? "";
+  const to = params.get("to") ?? "";
 
-  const listQuery = useQuery({
-    queryKey: ["audit-logs", page, size],
-    queryFn: () => api.get<PageData<AuditEntry>>("/audit-logs", { params: { page, size } }),
+  // 输入框里的草稿值：文本条件按回车/放大镜才生效，避免每敲一个字打一次接口
+  const [draft, setDraft] = useState({
+    actor,
+    path,
+    // 只有一端时不填选择器（dayjs("") 是 Invalid Date，会把控件搞成红框）
+    range: from && to ? ([dayjs(from), dayjs(to)] as [Dayjs, Dayjs]) : null,
   });
 
+  /** 改条件就回第一页，否则会停在"过滤后根本不存在的第 N 页" */
+  const patch = (changes: Record<string, string>, keepPage = false) => {
+    const next = new URLSearchParams(params);
+    for (const [k, v] of Object.entries(changes)) {
+      if (v) next.set(k, v);
+      else next.delete(k);
+    }
+    if (!keepPage) next.delete("page");
+    setParams(next, { replace: true });
+  };
+
+  const reset = () => {
+    const next = new URLSearchParams(params);
+    for (const k of FILTER_KEYS) next.delete(k);
+    next.delete("page");
+    setParams(next, { replace: true });
+    setDraft({ actor: "", path: "", range: null });
+  };
+
+  const listQuery = useQuery({
+    queryKey: ["audit-logs", page, size, actor, method, path, from, to],
+    queryFn: () =>
+      api.get<PageData<AuditEntry>>("/audit-logs", {
+        params: {
+          page,
+          size,
+          actor: actor || undefined,
+          method: method || undefined,
+          path: path || undefined,
+          from: from || undefined,
+          to: to || undefined,
+        },
+      }),
+  });
+
+  const filtered = FILTER_KEYS.some((k) => params.get(k));
   const columns: TableProps<AuditEntry>["columns"] = [
     {
       title: "时间",
@@ -85,29 +150,82 @@ export default function AuditLog() {
 
   return (
     <div>
-      <Space style={{ marginBottom: 16 }}>
+      <Space style={{ marginBottom: 12 }} wrap>
+        <Input
+          placeholder="操作人（子串）"
+          allowClear
+          style={{ width: 170 }}
+          value={draft.actor}
+          onChange={(e) => setDraft((d) => ({ ...d, actor: e.target.value }))}
+          onPressEnter={() => patch({ actor: draft.actor.trim() })}
+          suffix={
+            <SearchOutlined
+              style={{ cursor: "pointer" }}
+              onClick={() => patch({ actor: draft.actor.trim() })}
+            />
+          }
+        />
+        <Select
+          placeholder="方法"
+          allowClear
+          style={{ width: 110 }}
+          options={METHOD_OPTIONS}
+          value={method}
+          onChange={(v?: string) => patch({ method: v ?? "" })}
+        />
+        <Input
+          placeholder="路径（子串，如 /users）"
+          allowClear
+          style={{ width: 220 }}
+          value={draft.path}
+          onChange={(e) => setDraft((d) => ({ ...d, path: e.target.value }))}
+          onPressEnter={() => patch({ path: draft.path.trim() })}
+          suffix={
+            <SearchOutlined
+              style={{ cursor: "pointer" }}
+              onClick={() => patch({ path: draft.path.trim() })}
+            />
+          }
+        />
+        <DatePicker.RangePicker
+          allowClear
+          showTime
+          value={draft.range}
+          onChange={(v) => {
+            const [s, e] = v ?? [null, null];
+            setDraft((d) => ({ ...d, range: (v as [Dayjs, Dayjs] | null) ?? null }));
+            // 下发绝对时刻（UTC），后端按同一时刻比较，不受时区/日界解释影响
+            patch({
+              from: s ? s.toISOString() : "",
+              to: e ? e.toISOString() : "",
+            });
+          }}
+        />
         <Button icon={<ReloadOutlined />} onClick={() => listQuery.refetch()}>
           刷新
         </Button>
-        <span style={{ opacity: 0.6, fontSize: 13 }}>
-          仅记录显式开启审计的接口（业务配置变更 / 删除用户 / 改密）
-        </span>
+        {filtered && (
+          <Button type="link" onClick={reset}>
+            清空筛选
+          </Button>
+        )}
       </Space>
+      <div style={{ marginBottom: 12, opacity: 0.6, fontSize: 13 }}>
+        仅记录显式开启审计的接口（业务配置变更 / 删除用户 / 改密）；筛选条件写在地址栏，可直接分享
+      </div>
       <BatchTable<AuditEntry>
         rowKey="id"
         loading={listQuery.isPending}
         columns={columns}
         dataSource={listQuery.data?.list ?? []}
+        locale={{ emptyText: filtered ? "没有符合筛选条件的审计记录" : undefined }}
         pagination={{
           current: page,
           pageSize: size,
           total: listQuery.data?.total ?? 0,
           showSizeChanger: true,
           showTotal: (total) => `共 ${total} 条`,
-          onChange: (p, s) => {
-            setPage(p);
-            setSize(s);
-          },
+          onChange: (p, s) => patch({ page: String(p), size: String(s) }, true),
         }}
       />
     </div>

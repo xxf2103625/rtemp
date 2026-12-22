@@ -255,7 +255,16 @@ interface UserRow {      // 列表行，比 UserMe 多 status/updated_at
 
 #### GET /api/audit-logs
 
-倒序分页审计日志（最新在前）。入参 query `page`/`size`（同分页约定）。
+倒序分页审计日志（最新在前）。入参 query：`page`/`size`（同分页约定）+ 过滤条件（都可选，多条件之间 **AND**）：
+
+| 参数 | 含义 | 匹配方式 |
+| --- | --- | --- |
+| `actor` | 操作人用户名 | 子串、不区分大小写；`%`/`_` 按字面量（已转义） |
+| `method` | HTTP 方法 | 精确、大小写不敏感；非法值 → 40000 并在 msg 里列出可用方法 |
+| `path` | 路由路径 | 子串、不区分大小写 |
+| `from` / `to` | 时间闭区间 | RFC3339（`2026-12-22T16:00:00.000Z`）或 `YYYY-MM-DD`（按 UTC 展开成整日的起点/终点） |
+
+`total` 是**过滤后**的条数（前端据此算页数）。空串/纯空白当"没填"，不会把结果打成空集；`from > to` → 40000。
 → `data: { "list": [ AuditEntry ], "total": n }`
 
 ```json

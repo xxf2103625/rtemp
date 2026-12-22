@@ -655,6 +655,142 @@ mod http_tests {
         assert_eq!(rec.roles, vec![Role::Viewer]);
     }
 
+    /// 审计筛选经真路由跑通：命中维度收窄列表与 total、非法值 40000。
+    /// 查询参数名（actor/method/path/from/to）是前端契约的一部分，这里一并钉住。
+    #[tokio::test]
+    async fn audit_list_filters_and_validates() {
+        let (app, state) = app().await;
+        let auth = format!("Bearer {}", token_for(&state, "admin").await);
+        let list = |uri: String, auth: String| {
+            Request::builder()
+                .uri(uri)
+                .header("authorization", auth)
+                .body(Body::empty())
+                .unwrap()
+        };
+        wait_audit_total(&app, &auth, 0).await;
+
+        // 造两条被审计的操作：删除用户（DELETE /users/{id} 挂了 audit_layer）
+        for name in ["filt1", "filt2"] {
+            let created = body_json(
+                &app,
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/users")
+                    .header("content-type", "application/json")
+                    .header("authorization", auth.clone())
+                    .body(Body::from(format!(
+                        r#"{{"username":"{name}","nickname":"筛","password":"filt1234","roles":["viewer"],"status":1}}"#
+                    )))
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(created.0, StatusCode::OK, "新建 {name} 应成功");
+            // POST /users 只回空信封（id 不在响应里），从仓储取回主键
+            let id = state
+                .users
+                .find_by_username(name)
+                .await
+                .unwrap()
+                .unwrap()
+                .id
+                .to_string();
+            let del = body_json(
+                &app,
+                Request::builder()
+                    .method("DELETE")
+                    .uri(format!("/api/users/{id}"))
+                    .header("authorization", auth.clone())
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(del.0, StatusCode::OK);
+        }
+        wait_audit_total(&app, &auth, 2).await;
+
+        // 异步闭包推不出借用参数的生命周期，用普通 async fn
+        async fn total_of(app: &axum::Router, auth: &str, uri: &str) -> (StatusCode, Option<u64>) {
+            let req = Request::builder()
+                .uri(uri)
+                .header("authorization", auth)
+                .body(Body::empty())
+                .unwrap();
+            let (status, j) = body_json(app, req).await;
+            (status, j["data"]["total"].as_u64())
+        }
+
+        // 命中：两条都是 DELETE，total 跟着收窄
+        let (status, total) = total_of(&app, &auth, "/api/audit-logs?method=DELETE").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(total, Some(2));
+        // 未命中维度：total 必须是过滤后的 0，不能还是全表 2
+        assert_eq!(
+            total_of(&app, &auth, "/api/audit-logs?method=PUT").await.1,
+            Some(0)
+        );
+        // 大小写不敏感（前端传什么大小写都能查到）
+        assert_eq!(
+            total_of(&app, &auth, "/api/audit-logs?method=delete")
+                .await
+                .1,
+            Some(2)
+        );
+        // 操作人子串、路径子串
+        assert_eq!(
+            total_of(&app, &auth, "/api/audit-logs?actor=ADMIN").await.1,
+            Some(2)
+        );
+        assert_eq!(
+            total_of(&app, &auth, "/api/audit-logs?actor=nobody")
+                .await
+                .1,
+            Some(0)
+        );
+        assert_eq!(
+            total_of(&app, &auth, "/api/audit-logs?path=/users").await.1,
+            Some(2)
+        );
+        assert_eq!(
+            total_of(&app, &auth, "/api/audit-logs?path=/biz-config")
+                .await
+                .1,
+            Some(0),
+            "路径过滤不该漏放别的行"
+        );
+        // 时间范围：过去的时间窗里什么都没有
+        assert_eq!(
+            total_of(&app, &auth, "/api/audit-logs?from=2020-01-01&to=2020-01-02")
+                .await
+                .1,
+            Some(0)
+        );
+        // 非法值一律 40000，不能静默返回空表
+        let (status, json) = body_json(
+            &app,
+            list("/api/audit-logs?method=DELET".into(), auth.clone()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(json["code"], 40000);
+        let (status, json) = body_json(
+            &app,
+            list("/api/audit-logs?from=yesterday".into(), auth.clone()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(json["code"], 40000);
+        let (_, json) = body_json(
+            &app,
+            list(
+                "/api/audit-logs?from=2026-05-06&to=2026-05-01".into(),
+                auth.clone(),
+            ),
+        )
+        .await;
+        assert_eq!(json["code"], 40000, "起止时间颠倒要报错而不是空表");
+    }
+
     /// opt-in 审计：只有挂了 audit_layer 的接口写审计；非审计接口不记；
     /// 错误响应也记（审计看的是"谁试过什么"，不只是成功）。
     #[tokio::test]

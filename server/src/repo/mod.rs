@@ -192,6 +192,18 @@ pub struct AuditRecord {
     pub ip: Option<String>,
 }
 
+/// 审计查询过滤条件：`None` = 该维度不限制，多个条件之间是 **AND**。
+/// `actor` / `path` 不区分大小写做子串匹配，`method` 精确匹配（API 层已归一大写并校验），
+/// `from` / `to` 是闭区间。两个仓储实现语义必须一致（内存版是 PG 版的行为基线）。
+#[derive(Debug, Clone, Default)]
+pub struct AuditFilter {
+    pub actor: Option<String>,
+    pub method: Option<String>,
+    pub path: Option<String>,
+    pub from: Option<DateTime<Utc>>,
+    pub to: Option<DateTime<Utc>>,
+}
+
 /// 审计读取项（含自增 id 与时间）。
 #[derive(Debug, Clone)]
 pub struct AuditEntry {
@@ -211,8 +223,14 @@ pub struct AuditEntry {
 pub trait AuditStore: Send + Sync {
     async fn record(&self, rec: AuditRecord) -> AppResult<()>;
 
-    /// 倒序分页（最新在前）。
-    async fn page(&self, page: u32, size: u32) -> AppResult<(Vec<AuditEntry>, u64)>;
+    /// 倒序分页（最新在前）。返回的 `total` 是**过滤后**的条数——前端拿它算页数，
+    /// 若返回全表条数，翻页会翻到空页。
+    async fn page(
+        &self,
+        filter: &AuditFilter,
+        page: u32,
+        size: u32,
+    ) -> AppResult<(Vec<AuditEntry>, u64)>;
 
     /// 删除 `cutoff` 之前的行，返回删除条数（审计保留期清理，见 src/retain.rs）。
     /// `retention_days = 0`（永久保留）由调用方拦下，不会以"极大 cutoff"的形式传进来。

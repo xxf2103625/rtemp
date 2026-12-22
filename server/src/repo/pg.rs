@@ -9,12 +9,15 @@ use crate::auth::Role;
 use crate::biz_config::BizConfig;
 use crate::error::{AppError, AppResult};
 use crate::repo::{
-    AuditEntry, AuditRecord, AuditStore, BizStore, DUMMY_HASH, UserRec, UserRepo, hash_password,
-    random_avatar, verify_password,
+    AuditEntry, AuditFilter, AuditRecord, AuditStore, BizStore, DUMMY_HASH, UserRec, UserRepo,
+    hash_password, random_avatar, verify_password,
 };
 
 const USER_COLS: &str =
     "id, username, nickname, avatar, password_hash, roles, status, created_at, updated_at";
+
+const AUDIT_COLS: &str =
+    "id, created_at, actor_id, actor_username, method, path, status, latency_ms, ip";
 
 pub struct PgUserStore {
     pool: PgPool,
@@ -378,14 +381,41 @@ impl AuditStore for PgAuditStore {
         Ok(())
     }
 
-    async fn page(&self, page: u32, size: u32) -> AppResult<(Vec<AuditEntry>, u64)> {
-        let total: i64 = sqlx::query_scalar("select count(*) from audit_log")
-            .fetch_one(&self.pool)
-            .await?;
-        let rows = sqlx::query(
-            "select id, created_at, actor_id, actor_username, method, path, status, latency_ms, ip \
-             from audit_log order by created_at desc, id desc limit $1 offset $2",
-        )
+    async fn page(
+        &self,
+        filter: &AuditFilter,
+        page: u32,
+        size: u32,
+    ) -> AppResult<(Vec<AuditEntry>, u64)> {
+        // 条件全走占位符、SQL 本身是常量（与 users::page 的 `($1 = '' or …)` 同一套写法）：
+        // 空串/NULL 即"该维度不限制"，不必动态拼 where，count 与取页天然共用同一段条件，
+        // 「共 N 条」和列表永远对得上。审计是低频表，多几个恒真谓词不影响走 created_at 索引。
+        const COND: &str = "where (coalesce($1, '') = '' or actor_username ilike '%'||$1||'%') \
+                            and (coalesce($2, '') = '' or method = $2) \
+                            and (coalesce($3, '') = '' or path ilike '%'||$3||'%') \
+                            and ($4::timestamptz is null or created_at >= $4) \
+                            and ($5::timestamptz is null or created_at <= $5)";
+        let actor = filter.actor.as_deref().map(like_escape);
+        let path = filter.path.as_deref().map(like_escape);
+
+        let total: i64 = sqlx::query_scalar(AssertSqlSafe(format!(
+            "select count(*) from audit_log {COND}"
+        )))
+        .bind(&actor)
+        .bind(&filter.method)
+        .bind(&path)
+        .bind(filter.from)
+        .bind(filter.to)
+        .fetch_one(&self.pool)
+        .await?;
+        let rows = sqlx::query(AssertSqlSafe(format!(
+            "select {AUDIT_COLS} from audit_log {COND} order by created_at desc, id desc limit $6 offset $7"
+        )))
+        .bind(&actor)
+        .bind(&filter.method)
+        .bind(&path)
+        .bind(filter.from)
+        .bind(filter.to)
         .bind(size as i64)
         .bind((page as i64 - 1) * size as i64)
         .fetch_all(&self.pool)
@@ -475,14 +505,158 @@ mod pg_tests {
                 .await
                 .unwrap();
         }
-        let (list, total) = store.page(1, 2).await.unwrap();
+        let (list, total) = store.page(&AuditFilter::default(), 1, 2).await.unwrap();
         assert_eq!(total, 3);
         assert_eq!(list.len(), 2);
         assert_eq!(list[0].actor_username.as_deref(), Some("u2"), "最新在前");
         assert_eq!(list[0].status, 200);
         // 第二页拿到最早那条
-        let (p2, _) = store.page(2, 2).await.unwrap();
+        let (p2, _) = store.page(&AuditFilter::default(), 2, 2).await.unwrap();
         assert_eq!(p2[0].actor_username.as_deref(), Some("u0"));
+        sqlx::query("delete from audit_log")
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+
+    /// 过滤维度逐个钉死：PG 侧那条"常量 SQL + 空串/NULL 即不限制"的 where 是最容易
+    /// 和内存版跑偏的地方（ilike 转义、timestamptz 边界、count 与取页共用条件）
+    #[tokio::test]
+    #[ignore]
+    async fn audit_page_filters() {
+        let pool = test_pool().await;
+        let store = PgAuditStore::new(pool.clone());
+        sqlx::query("delete from audit_log")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let f = AuditFilter::default;
+        store
+            .record(AuditRecord {
+                actor_id: None,
+                actor_username: Some("alice".into()),
+                method: "DELETE".into(),
+                path: "/users/u1".into(),
+                status: 200,
+                latency_ms: 1,
+                ip: None,
+            })
+            .await
+            .unwrap();
+        store
+            .record(AuditRecord {
+                actor_id: None,
+                actor_username: Some("bob".into()),
+                method: "PUT".into(),
+                path: "/biz-config".into(),
+                status: 500,
+                latency_ms: 2,
+                ip: None,
+            })
+            .await
+            .unwrap();
+        // record 只能写 now()，"上周"这条直接插，用来验时间边界
+        sqlx::query(
+            "insert into audit_log (actor_username, method, path, status, latency_ms, created_at) \
+             values ('carol', 'POST', '/uploads', 404, 3, now() - interval '7 days')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let (list, total) = store
+            .page(
+                &AuditFilter {
+                    actor: Some("ALI".into()),
+                    ..f()
+                },
+                1,
+                10,
+            )
+            .await
+            .unwrap();
+        assert_eq!((total, list.len()), (1, 1), "操作人子串不分大小写");
+        assert_eq!(list[0].actor_username.as_deref(), Some("alice"));
+
+        assert_eq!(
+            store
+                .page(
+                    &AuditFilter {
+                        method: Some("PUT".into()),
+                        ..f()
+                    },
+                    1,
+                    10
+                )
+                .await
+                .unwrap()
+                .1,
+            1,
+            "方法精确匹配"
+        );
+        assert_eq!(
+            store
+                .page(
+                    &AuditFilter {
+                        path: Some("user".into()),
+                        ..f()
+                    },
+                    1,
+                    10
+                )
+                .await
+                .unwrap()
+                .1,
+            1,
+            "路径子串"
+        );
+        assert_eq!(
+            store
+                .page(
+                    &AuditFilter {
+                        actor: Some("alice%".into()),
+                        ..f()
+                    },
+                    1,
+                    10
+                )
+                .await
+                .unwrap()
+                .1,
+            0,
+            "LIKE 元字符必须转义成字面量"
+        );
+        assert_eq!(
+            store
+                .page(
+                    &AuditFilter {
+                        actor: Some("alice".into()),
+                        method: Some("POST".into()),
+                        ..f()
+                    },
+                    1,
+                    10
+                )
+                .await
+                .unwrap()
+                .1,
+            0,
+            "多条件 AND，total 也是过滤后的"
+        );
+        let (list, total) = store
+            .page(
+                &AuditFilter {
+                    to: Some(chrono::Utc::now() - chrono::TimeDelta::try_days(1).unwrap()),
+                    ..f()
+                },
+                1,
+                10,
+            )
+            .await
+            .unwrap();
+        assert_eq!(total, 1, "时间上界只看得到上周那条");
+        assert_eq!(list[0].actor_username.as_deref(), Some("carol"));
+
         sqlx::query("delete from audit_log")
             .execute(&pool)
             .await
@@ -523,7 +697,7 @@ mod pg_tests {
         .unwrap();
         let cutoff = chrono::Utc::now() - chrono::TimeDelta::try_days(5).unwrap();
         assert_eq!(store.purge_older_than(cutoff).await.unwrap(), 2);
-        let (list, total) = store.page(1, 10).await.unwrap();
+        let (list, total) = store.page(&AuditFilter::default(), 1, 10).await.unwrap();
         assert_eq!(total, 1);
         assert_eq!(list[0].path, "/p2", "未到期的一条必须留下");
         assert_eq!(

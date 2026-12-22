@@ -10,7 +10,7 @@ use crate::auth::{Access, Role};
 use crate::biz_config::BizConfig;
 use crate::error::{AppError, AppResult};
 use crate::repo::{
-    AuditEntry, AuditRecord, AuditStore, BizStore, DUMMY_HASH, UserRec, UserRepo,
+    AuditEntry, AuditFilter, AuditRecord, AuditStore, BizStore, DUMMY_HASH, UserRec, UserRepo,
     hash_password_blocking, new_rec, random_avatar, verify_password,
 };
 
@@ -233,12 +233,38 @@ impl AuditStore for MemAuditStore {
         Ok(())
     }
 
-    async fn page(&self, page: u32, size: u32) -> AppResult<(Vec<AuditEntry>, u64)> {
+    async fn page(
+        &self,
+        filter: &AuditFilter,
+        page: u32,
+        size: u32,
+    ) -> AppResult<(Vec<AuditEntry>, u64)> {
         let v = self.entries.read().unwrap();
-        let total = v.len() as u64;
+        // 与 PG 版逐条对齐：空串/None = 不限制；actor/path 不区分大小写子串匹配
+        // （PG 侧转义 LIKE 元字符后走 ilike，这里按字面子串匹配，两边对 `%_` 的观感一致）；
+        // from/to 闭区间。
+        let actor = filter.actor.as_deref().unwrap_or_default().to_lowercase();
+        let path = filter.path.as_deref().unwrap_or_default().to_lowercase();
+        let hit = |e: &AuditEntry| {
+            (actor.is_empty()
+                || e.actor_username
+                    .as_deref()
+                    .unwrap_or_default()
+                    .to_lowercase()
+                    .contains(&actor))
+                && filter
+                    .method
+                    .as_ref()
+                    .is_none_or(|m| e.method.eq_ignore_ascii_case(m))
+                && (path.is_empty() || e.path.to_lowercase().contains(&path))
+                && filter.from.is_none_or(|f| e.created_at >= f)
+                && filter.to.is_none_or(|t| e.created_at <= t)
+        };
+        let matched: Vec<&AuditEntry> = v.iter().filter(|e| hit(e)).collect();
+        let total = matched.len() as u64;
         // 倒序（最新在前），与 PG 版 order by created_at desc, id desc 语义一致
-        let list: Vec<AuditEntry> = v
-            .iter()
+        let list: Vec<AuditEntry> = matched
+            .into_iter()
             .rev()
             .skip((page as usize - 1) * size as usize)
             .take(size as usize)
@@ -280,7 +306,125 @@ mod tests {
         assert_eq!(store.purge_older_than(past).await.unwrap(), 0);
         // 到期：删掉并从分页里消失
         assert_eq!(store.purge_older_than(future).await.unwrap(), 1);
-        assert_eq!(store.page(1, 10).await.unwrap().1, 0);
+        assert_eq!(
+            store.page(&AuditFilter::default(), 1, 10).await.unwrap().1,
+            0
+        );
+    }
+
+    /// 过滤语义必须与 PG 版一致：actor/path 子串且不分大小写、method 精确（不分大小写）、
+    /// 时间闭区间、多条件 AND，且 `total` 是**过滤后**的条数
+    #[tokio::test]
+    async fn audit_page_filters_match_pg_semantics() {
+        let store = MemAuditStore::default();
+        let rec = |a: &str, m: &str, p: &str| AuditRecord {
+            actor_id: None,
+            actor_username: Some(a.into()),
+            method: m.into(),
+            path: p.into(),
+            status: 200,
+            latency_ms: 1,
+            ip: None,
+        };
+        store
+            .record(rec("alice", "DELETE", "/users/u1"))
+            .await
+            .unwrap();
+        store
+            .record(rec("bob", "PUT", "/biz-config"))
+            .await
+            .unwrap();
+        // 闭包版会返回借用参数的 future（异步闭包推不出生命周期），这里用普通 async fn
+        async fn page(
+            store: &MemAuditStore,
+            f: &AuditFilter,
+        ) -> (Vec<crate::repo::AuditEntry>, u64) {
+            store.page(f, 1, 10).await.unwrap()
+        }
+
+        let (list, total) = page(
+            &store,
+            &AuditFilter {
+                actor: Some("ALI".into()),
+                ..Default::default()
+            },
+        )
+        .await;
+        assert_eq!((total, list.len()), (1, 1), "操作人子串不分大小写");
+        assert_eq!(list[0].actor_username.as_deref(), Some("alice"));
+
+        assert_eq!(
+            page(
+                &store,
+                &AuditFilter {
+                    method: Some("put".into()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .1,
+            1,
+            "方法大小写不敏感"
+        );
+        assert_eq!(
+            page(
+                &store,
+                &AuditFilter {
+                    path: Some("user".into()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .1,
+            1,
+            "路径子串"
+        );
+        assert_eq!(
+            page(
+                &store,
+                &AuditFilter {
+                    actor: Some("alice".into()),
+                    method: Some("PUT".into()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .1,
+            0,
+            "多条件 AND"
+        );
+        assert_eq!(
+            page(
+                &store,
+                &AuditFilter {
+                    actor: Some("alice%".into()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .1,
+            0,
+            "LIKE 元字符按字面量，不该通配"
+        );
+        let future = chrono::Utc::now() + chrono::TimeDelta::try_minutes(1).unwrap();
+        assert_eq!(
+            page(
+                &store,
+                &AuditFilter {
+                    from: Some(future),
+                    ..Default::default()
+                },
+            )
+            .await
+            .1,
+            0,
+            "时间下界之外无数据"
+        );
+        assert_eq!(
+            page(&store, &AuditFilter::default()).await.1,
+            2,
+            "不填条件回到全量"
+        );
     }
 
     #[tokio::test]
