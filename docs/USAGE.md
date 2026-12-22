@@ -241,7 +241,7 @@ RTP_JWT_SECRET=<强随机> ./target/release/rtemp-server
 生产检查单：
 
 - [ ] `RTP_JWT_SECRET` 已换强随机值
-- [ ] 种子账号 admin 密码已改（登录后可直接改密）
+- [ ] 种子账号 admin 密码已改——没改的话仪表盘顶部会一直挂着"还在用出厂默认口令"的警告（`/api/dashboard/summary` 的 `default_password_in_use`），点「立即修改」即可
 - [ ] `RUST_LOG=rtemp_server=info` 降噪
 - [ ] `RTP_DB_MAX_CONNECTIONS` 按实例数与 PG `max_connections` 核算（§3.1）
 - [ ] `RTP_UPLOAD_DIR` 指向持久化卷并纳入备份（上传的头像不在数据库里，只备库会丢图）；多实例共享上传要换共享存储或对象存储

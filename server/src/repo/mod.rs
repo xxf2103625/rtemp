@@ -72,6 +72,14 @@ pub(crate) fn hash_password_blocking(password: &str) -> String {
 
 /// 用户不存在时仍跑一次的固定哈希（真实 argon2 PHC 串，口令本身不可猜）：
 /// 抹平"用户名不存在直接返回"的时间侧信道，见 verify_login 两实现。
+/// 出厂种子账号：`(用户名, 默认明文口令, 昵称, 角色码)`。
+/// PG 建库种子、内存夹具、以及"默认口令还没改"的提醒（`api/meta.rs`）都读这一张表——
+/// 三处必须同源，否则提醒会拿着错的口令去验。
+pub const SEED_ACCOUNTS: [(&str, &str, &str, &str); 2] = [
+    ("admin", "admin123", "超级管理员", "super_admin"),
+    ("viewer", "viewer123", "访客", "viewer"),
+];
+
 pub(crate) const DUMMY_HASH: &str = "$argon2id$v=19$m=19456,t=2,p=1$mzGKTiy7VP/SeoYIRsnqmg$RRBzgcIUcioTQ1sfdXFBp/z+uKqAZKFb8QwJH/qcoJw";
 
 /// 内置头像：卡通动物/风景/元素（Twemoji SVG，非真人），web/public/avatars

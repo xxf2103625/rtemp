@@ -26,14 +26,11 @@ pub struct MemUserStore {
 }
 
 impl MemUserStore {
-    /// 种子账号与迁移 + `seed_users` 保持一致：
-    /// admin/admin123（super_admin）、viewer/viewer123（viewer）
+    /// 种子账号取自唯一的 `SEED_ACCOUNTS`（与 `seed_users`、默认口令提醒同源）
     pub fn seed() -> Self {
         let store = Self::default();
-        for (username, password, nickname, role) in [
-            ("admin", "admin123", "超级管理员", Role::SuperAdmin),
-            ("viewer", "viewer123", "访客", Role::Viewer),
-        ] {
+        for (username, password, nickname, role_code) in crate::repo::SEED_ACCOUNTS {
+            let role = Role::parse(role_code).expect("种子角色码必须合法");
             let id = Uuid::new_v4();
             let rec = UserRec {
                 id,

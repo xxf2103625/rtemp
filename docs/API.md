@@ -182,7 +182,9 @@ interface UserRow {      // 列表行，比 UserMe 多 status/updated_at
 
 #### GET /api/dashboard/summary
 
-仪表盘聚合数。→ `data: { "user_total": 8, "version": "0.1.0" }`（版本号只在鉴权面暴露；按需扩展）
+仪表盘聚合数。→ `data: { "user_total": 8, "version": "0.1.0", "default_password_in_use": true }`（版本号只在鉴权面暴露；按需扩展）
+
+`default_password_in_use`：当前账号是否**还在用出厂默认口令**（拿 `SEED_ACCOUNTS` 里的明文验一次当前哈希）。仪表盘顶部据此提示改密，是部署检查单"种子账号密码已改"的运行时兜底；自建账号恒 `false`。
 
 ### 业务配置（admin+）
 

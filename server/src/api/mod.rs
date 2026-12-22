@@ -351,6 +351,52 @@ mod http_tests {
         assert_eq!(json["code"], 40100);
     }
 
+    /// 默认口令提醒：种子账号未改密时 summary 报 true，改完立刻变 false
+    /// （部署检查单里那条"种子密码已改"的运行时兜底）
+    #[tokio::test]
+    async fn summary_flags_default_password_until_changed() {
+        let (app, state) = app().await;
+        let summary = |auth: String| {
+            Request::builder()
+                .uri("/api/dashboard/summary")
+                .header("authorization", auth)
+                .body(Body::empty())
+                .unwrap()
+        };
+        let mut auth = format!("Bearer {}", token_for(&state, "admin").await);
+        let (status, json) = body_json(&app, summary(auth.clone())).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            json["data"]["default_password_in_use"],
+            serde_json::json!(true),
+            "还在用 admin123 必须提醒"
+        );
+
+        let (status, _) = body_json(
+            &app,
+            Request::builder()
+                .method("PUT")
+                .uri("/api/auth/password")
+                .header("content-type", "application/json")
+                .header("authorization", auth)
+                .body(Body::from(
+                    r#"{"old_password":"admin123","password":"brandnew123"}"#,
+                ))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        // 改密吊销本人旧 token；`iat` 是秒级粒度，同秒签发的新 token 也会被判失效
+        tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
+        auth = format!("Bearer {}", token_for(&state, "admin").await);
+        let (_, json) = body_json(&app, summary(auth)).await;
+        assert_eq!(
+            json["data"]["default_password_in_use"],
+            serde_json::json!(false),
+            "改过密码后不该再提醒"
+        );
+    }
+
     /// 就绪探针：公开可访问（不带 token），内存仓储恒 ready。
     /// 503 分支是纯映射，钉在 api/health.rs 的 probe 单测里。
     #[tokio::test]

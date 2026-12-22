@@ -251,10 +251,7 @@ pub async fn seed_users(pool: &PgPool) -> AppResult<()> {
     if n > 0 {
         return Ok(());
     }
-    for (username, password, nickname, role) in [
-        ("admin", "admin123", "超级管理员", "super_admin"),
-        ("viewer", "viewer123", "访客", "viewer"),
-    ] {
+    for (username, password, nickname, role) in crate::repo::SEED_ACCOUNTS {
         sqlx::query(
             "insert into users (username, nickname, password_hash, roles, avatar) \
              values ($1, $2, $3, array[$4]::text[], $5) on conflict (username) do nothing",

@@ -69,6 +69,8 @@ export interface RoleItem {
 export interface DashboardSummary {
   user_total: number;
   version: string; // 版本号只在鉴权面暴露（公开 health 已最小化）
+  /** 当前账号是否还在用出厂默认口令（仪表盘据此提示改密） */
+  default_password_in_use: boolean;
 }
 
 /** GET /api/site 返回（公开品牌信息） */

@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Button, Card, Col, Row, Space, Statistic, Tag, Alert, Typography } from "antd";
 import { TeamOutlined, UserAddOutlined } from "@ant-design/icons";
 import { useQuery } from "@tanstack/react-query";
@@ -6,6 +7,7 @@ import dayjs from "dayjs";
 import { api } from "../api/http";
 import type { DashboardSummary, RoleItem } from "../api/types";
 import { allows } from "../auth/role";
+import ChangePasswordModal from "../components/ChangePasswordModal";
 import { useAuth } from "../store/auth";
 
 function greeting(): string {
@@ -20,6 +22,7 @@ export default function Dashboard() {
   const navigate = useNavigate();
   const user = useAuth((s) => s.user);
   const canAdmin = allows(user?.roles ?? [], "admin");
+  const [pwdOpen, setPwdOpen] = useState(false);
 
   const { data, isPending, isError, error } = useQuery({
     queryKey: ["dashboard", "summary"],
@@ -37,6 +40,19 @@ export default function Dashboard() {
 
   return (
     <Space direction="vertical" size={16} style={{ width: "100%" }}>
+      {data?.default_password_in_use && (
+        <Alert
+          type="warning"
+          showIcon
+          title="这个账号还在用出厂默认口令"
+          description="部署检查单要求上线前改掉种子账号密码；只要没改，任何知道模版默认口令的人都能登进来。"
+          action={
+            <Button size="small" danger onClick={() => setPwdOpen(true)}>
+              立即修改
+            </Button>
+          }
+        />
+      )}
       <Card variant="borderless">
         <Typography.Title level={4} style={{ margin: 0 }}>
           {greeting()}，{user?.nickname || user?.username}
@@ -79,6 +95,7 @@ export default function Dashboard() {
           </Card>
         </Col>
       </Row>
+      <ChangePasswordModal open={pwdOpen} onClose={() => setPwdOpen(false)} />
     </Space>
   );
 }
