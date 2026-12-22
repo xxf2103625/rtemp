@@ -4,6 +4,7 @@ mod biz_config;
 mod config;
 mod error;
 mod extract;
+mod rate;
 mod repo;
 mod respond;
 mod state;
@@ -57,7 +58,13 @@ async fn main() {
         (users, store, biz)
     };
 
-    let state = state::AppState::new(config, biz_config::SharedBiz::new(biz), users, biz_store);
+    let state = state::AppState::new(
+        config,
+        biz_config::SharedBiz::new(biz),
+        users,
+        biz_store,
+        std::sync::Arc::new(rate::LoginLimiter::default()),
+    );
     tracing::info!(site = %state.biz.read().site.name, "business config loaded");
 
     let app = api::router(state.clone());
@@ -68,13 +75,34 @@ async fn main() {
     let listener = tokio::net::TcpListener::bind(addr).await.expect("bind failed");
     tracing::info!("rtemp-server listening on http://{addr}");
 
-    axum::serve(listener, app)
+    // ConnectInfo：登录限流按对端 IP 计数（反代拓扑见 src/rate.rs 注释）
+    axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
         .with_graceful_shutdown(shutdown_signal())
         .await
         .expect("server error");
 }
 
+/// Ctrl-C（前台）与 SIGTERM（systemd / docker stop）都走优雅停机
 async fn shutdown_signal() {
-    let _ = tokio::signal::ctrl_c().await;
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    #[cfg(unix)]
+    let terminate = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut s) => {
+                s.recv().await;
+            }
+            // 信号注册失败（非常规环境）：退回仅 Ctrl-C
+            Err(_) => std::future::pending::<()>().await,
+        }
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        _ = ctrl_c => {}
+        _ = terminate => {}
+    }
     tracing::info!("shutting down");
 }

@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use crate::biz_config::SharedBiz;
 use crate::config::Config;
+use crate::rate::LoginLimiter;
 use crate::repo::{BizStore, UserRepo};
 
 #[derive(Clone)]
@@ -12,6 +13,8 @@ pub struct AppState {
     pub biz: SharedBiz,
     pub users: Arc<dyn UserRepo>,
     pub biz_store: Arc<dyn BizStore>,
+    /// 登录限流（按 IP，src/rate.rs）
+    pub limiter: Arc<LoginLimiter>,
 }
 
 impl AppState {
@@ -20,12 +23,14 @@ impl AppState {
         biz: SharedBiz,
         users: Arc<dyn UserRepo>,
         biz_store: Arc<dyn BizStore>,
+        limiter: Arc<LoginLimiter>,
     ) -> Self {
         Self {
             config: Arc::new(config),
             biz,
             users,
             biz_store,
+            limiter,
         }
     }
 }

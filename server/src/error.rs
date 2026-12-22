@@ -16,6 +16,8 @@ pub enum AppError {
     NotFound(String), // 40400
     #[error("{0}")]
     Conflict(String), // 40900
+    #[error("{0}")]
+    TooManyRequests(String), // 42900
     #[error(transparent)]
     Internal(#[from] anyhow::Error), // 50000
     /// 数据库故障：对外统一 50000，详情只进日志
@@ -31,6 +33,11 @@ impl AppError {
             AppError::Forbidden(m) => (StatusCode::FORBIDDEN, 40300, m.clone()),
             AppError::NotFound(m) => (StatusCode::NOT_FOUND, 40400, m.clone()),
             AppError::Conflict(m) => (StatusCode::CONFLICT, 40900, m.clone()),
+            AppError::TooManyRequests(m) => (
+                StatusCode::TOO_MANY_REQUESTS,
+                42900,
+                m.clone(),
+            ),
             AppError::Internal(_) | AppError::Db(_) => (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 50000,

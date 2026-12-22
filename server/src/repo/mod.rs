@@ -58,6 +58,10 @@ pub fn hash_password(password: &str) -> String {
         .to_string()
 }
 
+/// 用户不存在时仍跑一次的固定哈希（真实 argon2 PHC 串，口令本身不可猜）：
+/// 抹平"用户名不存在直接返回"的时间侧信道，见 verify_login 两实现。
+pub(crate) const DUMMY_HASH: &str = "$argon2id$v=19$m=19456,t=2,p=1$mzGKTiy7VP/SeoYIRsnqmg$RRBzgcIUcioTQ1sfdXFBp/z+uKqAZKFb8QwJH/qcoJw";
+
 pub(crate) fn verify_password(password: &str, hash: &str) -> bool {
     use argon2::{Argon2, PasswordHash, PasswordVerifier};
 

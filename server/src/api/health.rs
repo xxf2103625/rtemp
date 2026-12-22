@@ -4,14 +4,10 @@ use crate::error::AppResult;
 use crate::respond::ok;
 use crate::state::AppState;
 
-pub async fn health(
-    State(state): State<AppState>,
-) -> AppResult<axum::Json<serde_json::Value>> {
-    ok(serde_json::json!({
-        "status": "ok",
-        "version": env!("CARGO_PKG_VERSION"),
-        "name": state.biz.read().site.name.clone(),
-    }))
+/// 存活探针保持最小暴露面：版本进鉴权面（/api/dashboard/summary），
+/// 品牌走 /api/site（前端本来就要拿）
+pub async fn health() -> AppResult<axum::Json<serde_json::Value>> {
+    ok(serde_json::json!({ "status": "ok" }))
 }
 
 /// GET /api/site（公开）：品牌信息，登录页/页面标题消费。

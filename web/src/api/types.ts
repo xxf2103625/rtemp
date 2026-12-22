@@ -59,6 +59,7 @@ export interface RoleItem {
 /** GET /api/dashboard/summary 返回 */
 export interface DashboardSummary {
   user_total: number;
+  version: string; // 版本号只在鉴权面暴露（公开 health 已最小化）
 }
 
 /** GET /api/site 返回（公开品牌信息） */

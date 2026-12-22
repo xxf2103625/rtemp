@@ -48,7 +48,8 @@ pub struct PageQuery {
 impl PageQuery {
     /// page 1 起；size 默认/上限取业务共享配置 pagination.*（docs/API.md 分页）
     fn normalize(&self, biz: &crate::biz_config::BizConfig) -> (u32, u32) {
-        let page = self.page.unwrap_or(1).max(1);
+        // page 封顶：超大页码不再触发"全排序后丢弃"（offset 也免溢出）
+        let page = self.page.unwrap_or(1).clamp(1, 1_000_000);
         let size = self
             .size
             .unwrap_or(biz.pagination.default_size)

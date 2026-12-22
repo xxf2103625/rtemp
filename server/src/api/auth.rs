@@ -1,6 +1,10 @@
 use axum::Extension;
-use axum::extract::State;
+use axum::extract::connect_info::ConnectInfo;
+use axum::extract::{Request, State};
+use axum::middleware::Next;
+use axum::response::Response;
 use serde::{Deserialize, Serialize};
+use std::net::SocketAddr;
 use validator::Validate;
 
 use crate::auth::Role;
@@ -47,8 +51,28 @@ impl From<&UserRec> for UserMe {
 const BAD_CREDENTIALS: &str = "用户名或密码错误";
 const TOKEN_EXPIRED: &str = "登录已过期，请重新登录";
 
+/// 登录限流：同 IP ≤10 次/60s（未认证公开面，每次尝试都吃 argon2），超限 42900
+pub async fn login_rate_limit(
+    State(state): State<AppState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    req: Request,
+    next: Next,
+) -> AppResult<Response> {
+    if !state
+        .limiter
+        .allow(addr.ip(), chrono::Utc::now().timestamp())
+    {
+        tracing::warn!(ip = %addr.ip(), "login rate limited");
+        return Err(AppError::TooManyRequests(
+            "登录尝试过于频繁，请一分钟后再试".to_string(),
+        ));
+    }
+    Ok(next.run(req).await)
+}
+
 pub async fn login(
     State(state): State<AppState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
     Json(body): Json<LoginIn>,
 ) -> AppResult<Resp<serde_json::Value>> {
     body.validate()?;
@@ -56,8 +80,13 @@ pub async fn login(
         .users
         .verify_login(&body.username, &body.password)
         .await?
-        .ok_or_else(|| AppError::BadRequest(BAD_CREDENTIALS.to_string()))?;
+        .ok_or_else(|| {
+            // 爆破信号必须留痕（此前失败零日志）
+            tracing::warn!(username = %body.username, ip = %addr.ip(), "login failed");
+            AppError::BadRequest(BAD_CREDENTIALS.to_string())
+        })?;
     if rec.status == 0 {
+        tracing::warn!(username = %body.username, ip = %addr.ip(), "login blocked: disabled");
         return Err(AppError::Forbidden("账号已停用".to_string()));
     }
     let (token, expires_in) = jwt::issue(

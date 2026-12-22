@@ -8,7 +8,9 @@ use uuid::Uuid;
 use crate::auth::Role;
 use crate::biz_config::BizConfig;
 use crate::error::{AppError, AppResult};
-use crate::repo::{BizStore, UserRec, UserRepo, hash_password, verify_password};
+use crate::repo::{
+    BizStore, DUMMY_HASH, UserRec, UserRepo, hash_password, verify_password,
+};
 
 const USER_COLS: &str =
     "id, username, nickname, avatar, password_hash, roles, status, created_at, updated_at";
@@ -193,6 +195,12 @@ impl UserRepo for PgUserStore {
         password: &str,
     ) -> AppResult<Option<UserRec>> {
         let Some(rec) = self.find_by_username(username).await? else {
+            // 时间均衡：用户不存在也跑一次 argon2（结果丢弃），
+            // 否则响应时间差直接暴露"用户名不存在"
+            let password = password.to_string();
+            let _ = tokio::task::spawn_blocking(move || verify_password(&password, DUMMY_HASH))
+                .await
+                .map_err(|e| AppError::Internal(e.into()))?;
             return Ok(None);
         };
         // argon2 校验是 CPU 密集（几十 ms），移出 async 上下文

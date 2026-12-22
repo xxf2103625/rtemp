@@ -62,14 +62,18 @@ pub fn router(state: AppState) -> Router {
     let app = Router::new()
         .route("/api/health", get(health::health))
         .route("/api/site", get(health::site))
-        .route("/api/auth/login", post(auth::login))
+        .route(
+            "/api/auth/login",
+            post(auth::login)
+                .layer(axum::middleware::from_fn_with_state(state.clone(), auth::login_rate_limit)),
+        )
         .nest("/api", authed)
         .layer(cors_layer(&state))
         .with_state(state.clone());
 
     // 生产托管前端产物；目录不存在（纯开发态）则仅暴露 API。
     // SPA fallback 之前先拦掉 /api 前缀：未知接口路径给 40400 信封，不给 index.html。
-    if std::path::Path::new(&state.config.static_dir).is_dir() {
+    let app = if std::path::Path::new(&state.config.static_dir).is_dir() {
         let spa = ServeDir::new(&state.config.static_dir).fallback(ServeFile::new(format!(
             "{}/index.html",
             state.config.static_dir
@@ -91,7 +95,33 @@ pub fn router(state: AppState) -> Router {
     } else {
         tracing::warn!(dir = %state.config.static_dir, "static dir missing, serving API only");
         app.fallback(api_404_no_spa)
-    }
+    };
+    // 最后加层：API 与静态产物统一带安全响应头
+    app.layer(axum::middleware::from_fn(security_headers))
+}
+
+/// 基础安全头。CSP 的 style-src 'unsafe-inline' 是 antd css-in-js 的硬需求；
+/// token 走 localStorage + Bearer（无 cookie），frame-ancestors 'self' 挡点击劫持。
+async fn security_headers(req: Request, next: axum::middleware::Next) -> Response {
+    let mut res = next.run(req).await;
+    let h = res.headers_mut();
+    h.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(
+            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
+             img-src 'self' data:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'self'",
+        ),
+    );
+    h.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("SAMEORIGIN"));
+    h.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("same-origin"),
+    );
+    res
 }
 
 async fn api_404_no_spa(uri: axum::http::Uri) -> Response {
@@ -100,6 +130,27 @@ async fn api_404_no_spa(uri: axum::http::Uri) -> Response {
     } else {
         (StatusCode::NOT_FOUND, "static dir missing, serving API only").into_response()
     }
+}
+
+
+fn cors_layer(state: &AppState) -> CorsLayer {
+    let origins: Vec<HeaderValue> = state
+        .config
+        .cors_origins
+        .iter()
+        .filter_map(|o| HeaderValue::from_str(o).ok())
+        .collect();
+    CorsLayer::new()
+        .allow_origin(origins)
+        .allow_methods([
+            Method::GET,
+            Method::POST,
+            Method::PUT,
+            Method::DELETE,
+            Method::OPTIONS,
+        ])
+        .allow_headers([header::CONTENT_TYPE, header::AUTHORIZATION])
+        .max_age(std::time::Duration::from_secs(600))
 }
 
 #[cfg(test)]
@@ -123,7 +174,13 @@ mod http_tests {
         let users: std::sync::Arc<dyn UserRepo> = std::sync::Arc::new(MemUserStore::seed());
         let biz_store: std::sync::Arc<dyn BizStore> = std::sync::Arc::new(MemBizStore);
         let biz = biz_store.load(&biz_defaults).await.unwrap();
-        let state = AppState::new(config, SharedBiz::new(biz), users, biz_store);
+        let state = AppState::new(
+            config,
+            SharedBiz::new(biz),
+            users,
+            biz_store,
+            std::sync::Arc::new(crate::rate::LoginLimiter::default()),
+        );
         let app = router(state.clone());
         (app, state)
     }
@@ -267,16 +324,16 @@ mod http_tests {
     #[tokio::test]
     async fn bad_json_and_query_are_enveloped() {
         let (app, state) = app().await;
-        let (status, json) = body_json(
-            &app,
-            Request::builder()
-                .method("POST")
-                .uri("/api/auth/login")
-                .header("content-type", "application/json")
-                .body(Body::from("{oops"))
-                .unwrap(),
-        )
-        .await;
+        let req = Request::builder()
+            .method("POST")
+            .uri("/api/auth/login")
+            .header("content-type", "application/json")
+            .extension(axum::extract::connect_info::ConnectInfo(
+                "127.0.0.9:1".parse::<std::net::SocketAddr>().unwrap(),
+            ))
+            .body(Body::from("{oops"))
+            .unwrap();
+        let (status, json) = body_json(&app, req).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
         assert_eq!(json["code"], 40000);
 
@@ -331,6 +388,35 @@ mod http_tests {
         assert_eq!(json["code"], 40100);
     }
 
+    /// 登录限流：同 IP 第 11 次 → 42900，按 IP 隔离
+    #[tokio::test]
+    async fn login_rate_limit_per_ip() {
+        let (app, _) = app().await;
+        let login = |ip: &'static str| {
+            Request::builder()
+                .method("POST")
+                .uri("/api/auth/login")
+                .header("content-type", "application/json")
+                .extension(axum::extract::connect_info::ConnectInfo(
+                    format!("{ip}:1").parse::<std::net::SocketAddr>().unwrap(),
+                ))
+                .body(Body::from(
+                    r#"{"username":"nobody","password":"wrong-pass"}"#,
+                ))
+                .unwrap()
+        };
+        for i in 0..10 {
+            let (status, json) = body_json(&app, login("9.9.9.9")).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "第 {i} 次应正常拒绝口令");
+            assert_eq!(json["code"], 40000);
+        }
+        let (status, json) = body_json(&app, login("9.9.9.9")).await;
+        assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(json["code"], 42900);
+        let (status, _) = body_json(&app, login("9.9.9.8")).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "限流必须按 IP 隔离");
+    }
+
     /// 本人改密：旧密码必须正确；改后旧 token 仍可用（无状态设计），
     /// 但新密码可登录、旧密码 40000
     #[tokio::test]
@@ -368,22 +454,3 @@ mod http_tests {
     }
 }
 
-fn cors_layer(state: &AppState) -> CorsLayer {
-    let origins: Vec<HeaderValue> = state
-        .config
-        .cors_origins
-        .iter()
-        .filter_map(|o| HeaderValue::from_str(o).ok())
-        .collect();
-    CorsLayer::new()
-        .allow_origin(origins)
-        .allow_methods([
-            Method::GET,
-            Method::POST,
-            Method::PUT,
-            Method::DELETE,
-            Method::OPTIONS,
-        ])
-        .allow_headers([header::CONTENT_TYPE, header::AUTHORIZATION])
-        .max_age(std::time::Duration::from_secs(600))
-}

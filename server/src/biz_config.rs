@@ -95,6 +95,9 @@ impl BizConfig {
         if self.pagination.max_size < self.pagination.default_size {
             return Err(AppError::BadRequest("每页条数上限不能小于默认值".into()));
         }
+        if self.pagination.max_size > 10_000 {
+            return Err(AppError::BadRequest("每页条数上限至多为 10000".into()));
+        }
         if self.password.min_len < 1 {
             return Err(AppError::BadRequest("密码最短长度至少为 1".into()));
         }

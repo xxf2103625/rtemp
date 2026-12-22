@@ -20,6 +20,7 @@
 | 40300 | 403 | 角色权限不足 / 账号停用（登录时检查） |
 | 40400 | 404 | 资源不存在 |
 | 40900 | 409 | 冲突（如用户名已存在） |
+| 42900 | 429 | 频率限制（当前仅登录：同 IP 10 次/分钟） |
 | 50000 | 500 | 服务端内部错误（msg 固定"服务器开小差了"，细节只进日志） |
 
 错误示例（`data` 恒为 `null`）：
@@ -38,7 +39,7 @@
 
 ### 分页
 
-入参 query：`page`（1 起，默认 1）、`size`（默认/上限取业务共享配置 `pagination.default_size` / `pagination.max_size`，出厂 20/100）、`keyword`（可选，模糊匹配用户名/昵称）。
+入参 query：`page`（1 起，默认 1，封顶 1000000）、`size`（默认/上限取业务共享配置 `pagination.default_size` / `pagination.max_size`，出厂 20/100）、`keyword`（可选，模糊匹配用户名/昵称）。
 返回 `data = { "list": [...], "total": 42 }`。排序 `created_at desc, id desc`（两仓储实现一致，保证翻页稳定）。
 
 ### 通用资源结构
@@ -85,7 +86,7 @@ interface UserRow {      // 列表行，比 UserMe 多状态、少头像
 
 #### GET /api/health
 
-存活探针。→ `data: { "status": "ok", "version": "0.1.0", "name": "rtemp 后台管理" }`（`name` 取业务共享配置 `site.name`）
+存活探针，最小暴露面。→ `data: { "status": "ok" }`（版本号在鉴权面 `/api/dashboard/summary`，品牌走 `/api/site`）
 
 #### GET /api/site
 
@@ -100,8 +101,9 @@ interface UserRow {      // 列表行，比 UserMe 多状态、少头像
 { "token": "<jwt>", "expires_in": 86400, "user": UserMe }
 ```
 
-- 用户名或密码错误 → 40000 `用户名或密码错误`（不区分二者，避免探测）。
+- 用户名或密码错误 → 40000 `用户名或密码错误`（不区分二者，避免探测；用户不存在时也执行一次 argon2 校验，抹平时间侧信道）。
 - 账号停用（status=0）→ 40300 `账号已停用`。
+- 同 IP 每分钟最多 10 次尝试，超出 → 42900 `登录尝试过于频繁，请一分钟后再试`（反代后按代理 IP 计，见 `src/rate.rs`）。
 
 ### 登录态接口（任意角色）
 
@@ -139,7 +141,7 @@ interface UserRow {      // 列表行，比 UserMe 多状态、少头像
 
 #### GET /api/dashboard/summary
 
-仪表盘聚合数。→ `data: { "user_total": 8 }`（模版先给一项，按需扩展）
+仪表盘聚合数。→ `data: { "user_total": 8, "version": "0.1.0" }`（版本号只在鉴权面暴露；按需扩展）
 
 ### 业务配置（admin+）
 
@@ -159,7 +161,7 @@ interface UserRow {      // 列表行，比 UserMe 多状态、少头像
 全量替换（整段读-改-写）。→ `data` 为新的生效值。
 
 - 请求体必须提供全部字段（缺字段/未知字段 → 400），无默认回落。
-- 服务端校验：`site.name` 1–64、`short_name` 1–32；`pagination.default_size ≥ 1`、`max_size ≥ default_size`；`1 ≤ password.min_len ≤ max_len ≤ 128`。失败 → 40000（首条中文描述）。
+- 服务端校验：`site.name` 1–64、`short_name` 1–32（均不含控制字符）；`pagination.default_size ≥ 1`、`default_size ≤ max_size ≤ 10000`；`1 ≤ password.min_len ≤ max_len ≤ 128`。失败 → 40000（首条中文描述，按字段名排序取首条，确定性）。
 - 成功即落库（`biz_config` 表，单事务写三行，记录 `updated_by`）并热生效，无需重启。DB 是业务配置唯一事实源，无 env 覆盖层；YAML 只供缺行时的默认值（[DB.md](DB.md) §4）。
 
 ### 用户管理（admin+）

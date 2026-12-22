@@ -9,7 +9,9 @@ use uuid::Uuid;
 use crate::auth::{Access, Role};
 use crate::biz_config::BizConfig;
 use crate::error::{AppError, AppResult};
-use crate::repo::{BizStore, UserRec, UserRepo, hash_password, new_rec, verify_password};
+use crate::repo::{
+    BizStore, DUMMY_HASH, UserRec, UserRepo, hash_password, new_rec, verify_password,
+};
 
 #[derive(Default)]
 struct Inner {
@@ -158,7 +160,14 @@ impl UserRepo for MemUserStore {
         password: &str,
     ) -> AppResult<Option<UserRec>> {
         let rec = self.find_by_username(username).await?;
-        Ok(rec.filter(|r| verify_password(password, &r.password_hash)))
+        if let Some(r) = &rec
+            && verify_password(password, &r.password_hash)
+        {
+            return Ok(rec);
+        }
+        // 与 PG 版同构：失败路径也跑一次校验，抹平时间侧信道
+        verify_password(password, DUMMY_HASH);
+        Ok(None)
     }
 }
 

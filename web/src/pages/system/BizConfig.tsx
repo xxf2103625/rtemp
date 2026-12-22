@@ -71,7 +71,7 @@ export default function BizConfigPage() {
             { max: 64, message: "站点名称至多 64 位" },
           ]}
         >
-          <Input placeholder="显示在页面标题与健康检查" />
+          <Input placeholder="显示在页面标题与登录页" />
         </Form.Item>
         <Form.Item
           name={["site", "short_name"]}

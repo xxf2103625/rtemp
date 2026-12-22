@@ -63,6 +63,7 @@ rtemp/
 │   │   └── guard.rs       # AuthUser 提取器、required_role layer、auth_middleware
 │   ├── repo/              # mod: UserRepo/BizStore trait；pg: sqlx 实现；memory: 无库实现
 │   ├── extract.rs         # Json/Query 提取器包装：rejection 归一化进信封
+│   ├── rate.rs            # 登录限流（按 IP 固定窗口）
 │   └── api/               # health / auth / meta / users / biz_config + 路由组装 + HTTP 层测试
 ├── server/config/
 │   └── default.yaml       # 唯一默认值入口：runtime + biz 两段
@@ -95,7 +96,7 @@ rtemp/
 | `RTP_JWT_SECRET` | `rtemp-dev-secret-change-me` | **生产必改**，HS256 签名密钥；空值拒绝启动，出厂值 release 构建拒绝启动 |
 | `RTP_JWT_EXPIRES_SECS` | `86400` | token 有效期（秒），合法区间 1 ~ 2592000 |
 | `RTP_ALLOW_DEV_JWT_SECRET` | `false` | 演示场景显式放行出厂密钥（debug 构建隐式放行、仅告警） |
-| `RTP_CORS_ORIGINS` | `http://localhost:5173` | 允许的跨域来源，逗号分隔 |
+| `RTP_CORS_ORIGINS` | `http://localhost:5173` | 允许的跨域来源，逗号分隔；精确匹配（`*` 不是通配符），非法值启动即报错 |
 | `RTP_STATIC_DIR` | `../web/dist` | 前端产物目录，不存在则只暴露 API |
 | `RUST_LOG` | `rtemp_server=debug,tower_http=debug` | 日志过滤 |
 
@@ -209,6 +210,8 @@ cd web && pnpm build        # tsc 类型检查 + 构建，等价前端 CI 检查
 | `pnpm install` 报 engine 不满足 | Node < 22.22（react-router 8 约束），升级 Node |
 | 端口占用 | 后端 `RTP_PORT=8081`；前端 `pnpm dev --port 5174` 并同步 `RTP_CORS_ORIGINS` |
 | 登录后接口全 401 | `RTP_JWT_SECRET` 中途改过，旧 token 验签失败，清 localStorage 重登 |
+| 登录返回 42900 | 同 IP 超过 10 次/分钟（反代后按代理 IP 计），等一分钟或改 `src/rate.rs` 阈值 |
+| release 构建拒绝启动 | 出厂 JWT 密钥 fail-fast：注入 `RTP_JWT_SECRET` 或显式 `RTP_ALLOW_DEV_JWT_SECRET=true` |
 | 暗色主题四周白边 | 自定义全局样式覆盖了 `html/body` 底色（antd 变量作用域不含 body），参考 `web/src/styles/global.css` |
 | 启动报"数据库连接失败" | PG 未启动或连接串不对：`brew services list` 确认 `postgresql@17 started`；或临时 `cargo run --features memory-store` |
 | 415 Expected request with Content-Type | 手搓 curl 忘了 `-H 'Content-Type: application/json'`，前端 axios 无此问题 |
