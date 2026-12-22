@@ -52,15 +52,16 @@ interface UserMe {
   id: string;            // uuid
   username: string;
   nickname: string;
-  avatar: string | null;
+  avatar: string | null; // 同源路径 /avatars/xxx.jpg（内置头像集，见 DB.md §5）
   roles: RoleCode[];
   created_at: string;    // RFC3339
 }
 
-interface UserRow {      // 列表行，比 UserMe 多状态、少头像
+interface UserRow {      // 列表行，比 UserMe 多 status/updated_at
   id: string;
   username: string;
   nickname: string;
+  avatar: string | null;
   status: 0 | 1;         // 1 启用 0 停用
   roles: RoleCode[];
   created_at: string;
@@ -75,6 +76,7 @@ interface UserRow {      // 列表行，比 UserMe 多状态、少头像
 | username | 3–32 位，`[a-zA-Z0-9_]`，创建后不可改 |
 | password | 长度取业务共享配置 `password.min_len` / `max_len`（出厂 6–64），按字符计 |
 | nickname | 1–32 位 |
+| avatar | 只读展示：种子/新建时从内置头像集随机分配；模版未开放用户自助改头像 |
 | roles | 非空，元素必须落在 RoleCode 取值域内 |
 | status | 0 或 1 |
 

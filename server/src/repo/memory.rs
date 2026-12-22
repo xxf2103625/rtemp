@@ -10,7 +10,8 @@ use crate::auth::{Access, Role};
 use crate::biz_config::BizConfig;
 use crate::error::{AppError, AppResult};
 use crate::repo::{
-    BizStore, DUMMY_HASH, UserRec, UserRepo, hash_password, new_rec, verify_password,
+    BizStore, DUMMY_HASH, UserRec, UserRepo, hash_password, new_rec, random_avatar,
+    verify_password,
 };
 
 #[derive(Default)]
@@ -38,6 +39,7 @@ impl MemUserStore {
                 id,
                 username: username.into(),
                 nickname: nickname.into(),
+                avatar: Some(random_avatar()),
                 password_hash: hash_password(password),
                 roles: vec![role],
                 ..new_rec()

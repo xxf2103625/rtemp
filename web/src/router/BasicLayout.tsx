@@ -1,4 +1,4 @@
-import { Dropdown, Layout, Menu, Space, type MenuProps } from "antd";
+import { Avatar, Dropdown, Layout, Menu, Space, type MenuProps } from "antd";
 import { useState } from "react";
 import {
   DashboardOutlined,
@@ -110,10 +110,10 @@ export default function BasicLayout() {
                 },
               }}
             >
-              <span style={{ cursor: "pointer" }}>
-                <UserOutlined style={{ marginRight: 8 }} />
+              <Space size={8} style={{ cursor: "pointer" }}>
+                <Avatar size="small" src={user?.avatar} icon={<UserOutlined />} />
                 {user?.nickname || user?.username}
-              </span>
+              </Space>
             </Dropdown>
           </Space>
         </Header>

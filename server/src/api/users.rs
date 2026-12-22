@@ -18,6 +18,7 @@ struct UserRow {
     id: Uuid,
     username: String,
     nickname: String,
+    avatar: Option<String>,
     status: i8,
     roles: Vec<Role>,
     created_at: chrono::DateTime<chrono::Utc>,
@@ -30,6 +31,7 @@ impl From<&UserRec> for UserRow {
             id: r.id,
             username: r.username.clone(),
             nickname: r.nickname.clone(),
+            avatar: r.avatar.clone(),
             status: r.status,
             roles: r.roles.clone(),
             created_at: r.created_at,
@@ -173,6 +175,7 @@ pub async fn create(
     let mut rec = new_rec();
     rec.username = body.username.clone();
     rec.nickname = body.nickname;
+    rec.avatar = Some(crate::repo::random_avatar());
     rec.password_hash = crate::repo::hash_password(&body.password);
     rec.roles = roles;
     rec.status = body.status;

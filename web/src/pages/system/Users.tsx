@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   App,
+  Avatar,
   Button,
   Form,
   Input,
@@ -13,7 +14,7 @@ import {
   Tag,
   type TableProps,
 } from "antd";
-import { PlusOutlined, SearchOutlined } from "@ant-design/icons";
+import { PlusOutlined, SearchOutlined, UserOutlined } from "@ant-design/icons";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import dayjs from "dayjs";
 import { passwordRules, usePolicy } from "../../api/biz";
@@ -167,6 +168,13 @@ export default function Users() {
   };
 
   const columns: TableProps<UserRow>["columns"] = [
+    {
+      title: "",
+      dataIndex: "avatar",
+      key: "avatar",
+      width: 48,
+      render: (a: string | null) => <Avatar src={a} icon={<UserOutlined />} />,
+    },
     { title: "用户名", dataIndex: "username", key: "username" },
     { title: "昵称", dataIndex: "nickname", key: "nickname" },
     {

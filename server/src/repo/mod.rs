@@ -62,6 +62,29 @@ pub fn hash_password(password: &str) -> String {
 /// 抹平"用户名不存在直接返回"的时间侧信道，见 verify_login 两实现。
 pub(crate) const DUMMY_HASH: &str = "$argon2id$v=19$m=19456,t=2,p=1$mzGKTiy7VP/SeoYIRsnqmg$RRBzgcIUcioTQ1sfdXFBp/z+uKqAZKFb8QwJH/qcoJw";
 
+/// 内置头像：web/public/avatars（vite 拷进 dist、由 Rust 静态托管），
+/// 同源路径满足 CSP `img-src 'self'`（外链头像会被 CSP 挡）。种子/新建随机分配。
+pub(crate) const AVATARS: &[&str] = &[
+    "/avatars/a01.jpg",
+    "/avatars/a02.jpg",
+    "/avatars/a03.jpg",
+    "/avatars/a04.jpg",
+    "/avatars/a05.jpg",
+    "/avatars/a06.jpg",
+    "/avatars/a07.jpg",
+    "/avatars/a08.jpg",
+    "/avatars/a09.jpg",
+    "/avatars/a10.jpg",
+    "/avatars/a11.jpg",
+    "/avatars/a12.jpg",
+];
+
+/// 从 AVATARS 随机取一（uuid 字节取模，免为此引 rand crate）
+pub(crate) fn random_avatar() -> String {
+    let i = Uuid::new_v4().as_bytes()[0] as usize % AVATARS.len();
+    AVATARS[i].to_string()
+}
+
 pub(crate) fn verify_password(password: &str, hash: &str) -> bool {
     use argon2::{Argon2, PasswordHash, PasswordVerifier};
 

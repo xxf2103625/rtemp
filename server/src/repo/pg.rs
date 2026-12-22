@@ -8,7 +8,9 @@ use uuid::Uuid;
 use crate::auth::Role;
 use crate::biz_config::BizConfig;
 use crate::error::{AppError, AppResult};
-use crate::repo::{BizStore, DUMMY_HASH, UserRec, UserRepo, hash_password, verify_password};
+use crate::repo::{
+    BizStore, DUMMY_HASH, UserRec, UserRepo, hash_password, random_avatar, verify_password,
+};
 
 const USER_COLS: &str =
     "id, username, nickname, avatar, password_hash, roles, status, created_at, updated_at";
@@ -225,14 +227,15 @@ pub async fn seed_users(pool: &PgPool) -> AppResult<()> {
         ("viewer", "viewer123", "访客", "viewer"),
     ] {
         sqlx::query(
-            "insert into users (username, nickname, password_hash, roles) \
-             values ($1, $2, $3, array[$4]::text[]) on conflict (username) do nothing",
+            "insert into users (username, nickname, password_hash, roles, avatar) \
+             values ($1, $2, $3, array[$4]::text[], $5) on conflict (username) do nothing",
         )
         .bind(username)
         .bind(nickname)
         .bind(hash_password(password))
         // 绑标量 + SQL 侧 array[]：直接绑 Vec 会被包成二维数组（实测）
         .bind(role)
+        .bind(random_avatar())
         .execute(pool)
         .await?;
     }

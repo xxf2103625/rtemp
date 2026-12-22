@@ -78,7 +78,7 @@ create table biz_config (
 
 ## 5. 种子数据（Rust 启动期，非 SQL）
 
-- `users`：admin/viewer 两账号 `insert ... on conflict (username) do nothing`。argon2 哈希必须进程内计算（PHC 串含随机盐），SQL 里写死哈希会把演示口令固化进迁移文件。
+- `users`：admin/viewer 两账号 `insert ... on conflict (username) do nothing`。argon2 哈希必须进程内计算（PHC 串含随机盐），SQL 里写死哈希会把演示口令固化进迁移文件。种子与新建用户都从内置头像集（`web/public/avatars`，12 张）随机分配一个 `avatar`（`random_avatar()`，uuid 字节取模）；同源路径满足 CSP `img-src 'self'`。
 - `biz_config`：迁移不写行；启动按 YAML `biz` 段缺行补插（§4），补插行 `updated_by` 为 NULL。
 
 ## 6. 仓储接缝（对齐现有代码）
