@@ -48,8 +48,14 @@ mod tests {
 
     #[test]
     fn serde_roundtrip_snake_case() {
-        assert_eq!(serde_json::to_string(&Role::SuperAdmin).unwrap(), "\"super_admin\"");
-        assert_eq!(serde_json::from_str::<Role>("\"viewer\"").unwrap(), Role::Viewer);
+        assert_eq!(
+            serde_json::to_string(&Role::SuperAdmin).unwrap(),
+            "\"super_admin\""
+        );
+        assert_eq!(
+            serde_json::from_str::<Role>("\"viewer\"").unwrap(),
+            Role::Viewer
+        );
         assert!(serde_json::from_str::<Role>("\"root\"").is_err());
     }
 

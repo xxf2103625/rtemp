@@ -27,18 +27,14 @@ async fn api_not_found() -> Response {
 }
 
 pub fn router(state: AppState) -> Router {
-    let auth_layer =
-        axum::middleware::from_fn_with_state(state.clone(), guard::auth_middleware);
+    let auth_layer = axum::middleware::from_fn_with_state(state.clone(), guard::auth_middleware);
 
     // 登录态接口：单一全局鉴权中间件（docs/AUTH.md §3）
     let plain_authed = Router::new()
         .route("/auth/logout", post(auth::logout))
         .route("/auth/me", get(auth::me))
         .route("/auth/policy", get(auth::policy))
-        .route(
-            "/auth/password",
-            axum::routing::put(auth::change_password),
-        )
+        .route("/auth/password", axum::routing::put(auth::change_password))
         .route("/roles", get(meta::roles))
         .route("/dashboard/summary", get(meta::summary))
         .route_layer(auth_layer.clone());
@@ -52,7 +48,10 @@ pub fn router(state: AppState) -> Router {
             "/users/{id}",
             axum::routing::put(users::update).delete(users::remove),
         )
-        .route("/users/{id}/password", axum::routing::put(users::reset_password))
+        .route(
+            "/users/{id}/password",
+            axum::routing::put(users::reset_password),
+        )
         .route("/biz-config", get(biz_config::get).put(biz_config::put))
         .route_layer(auth_layer)
         .layer(guard::required_role(Role::Admin));
@@ -64,8 +63,10 @@ pub fn router(state: AppState) -> Router {
         .route("/api/site", get(health::site))
         .route(
             "/api/auth/login",
-            post(auth::login)
-                .layer(axum::middleware::from_fn_with_state(state.clone(), auth::login_rate_limit)),
+            post(auth::login).layer(axum::middleware::from_fn_with_state(
+                state.clone(),
+                auth::login_rate_limit,
+            )),
         )
         .nest("/api", authed)
         .layer(cors_layer(&state))
@@ -116,7 +117,10 @@ async fn security_headers(req: Request, next: axum::middleware::Next) -> Respons
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
     );
-    h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("SAMEORIGIN"));
+    h.insert(
+        header::X_FRAME_OPTIONS,
+        HeaderValue::from_static("SAMEORIGIN"),
+    );
     h.insert(
         header::REFERRER_POLICY,
         HeaderValue::from_static("same-origin"),
@@ -128,10 +132,13 @@ async fn api_404_no_spa(uri: axum::http::Uri) -> Response {
     if is_api_path(uri.path()) {
         api_not_found().await
     } else {
-        (StatusCode::NOT_FOUND, "static dir missing, serving API only").into_response()
+        (
+            StatusCode::NOT_FOUND,
+            "static dir missing, serving API only",
+        )
+            .into_response()
     }
 }
-
 
 fn cors_layer(state: &AppState) -> CorsLayer {
     let origins: Vec<HeaderValue> = state
@@ -156,8 +163,8 @@ fn cors_layer(state: &AppState) -> CorsLayer {
 #[cfg(test)]
 mod http_tests {
     use super::router;
-    use crate::auth::jwt;
     use crate::auth::Role;
+    use crate::auth::jwt;
     use crate::biz_config::SharedBiz;
     use crate::config::Config;
     use crate::repo::memory::{MemBizStore, MemUserStore};
@@ -286,7 +293,12 @@ mod http_tests {
     async fn disabled_user_me_is_401() {
         let (app, state) = app().await;
         let t = token_for(&state, "viewer").await;
-        let rec = state.users.find_by_username("viewer").await.unwrap().unwrap();
+        let rec = state
+            .users
+            .find_by_username("viewer")
+            .await
+            .unwrap()
+            .unwrap();
         state
             .users
             .update_profile(rec.id, "访客", &[Role::Viewer], 0)
@@ -372,8 +384,8 @@ mod http_tests {
             iat: chrono::Utc::now().timestamp(),
         };
         let header = jsonwebtoken::Header::new(jsonwebtoken::Algorithm::HS256);
-        let key = jsonwebtoken::EncodingKey::from_secret(state.config.jwt_secret.as_bytes())
-            .unwrap();
+        let key =
+            jsonwebtoken::EncodingKey::from_secret(state.config.jwt_secret.as_bytes()).unwrap();
         let token = jsonwebtoken::encode(&header, &raw, &key).unwrap();
         let (status, json) = body_json(
             &app,
@@ -430,7 +442,9 @@ mod http_tests {
                 .uri("/api/auth/password")
                 .header("authorization", format!("Bearer {t}"))
                 .header("content-type", "application/json")
-                .body(Body::from(r#"{"old_password":"wrong","password":"newpass123"}"#))
+                .body(Body::from(
+                    r#"{"old_password":"wrong","password":"newpass123"}"#,
+                ))
                 .unwrap(),
         )
         .await;
@@ -444,13 +458,21 @@ mod http_tests {
                 .uri("/api/auth/password")
                 .header("authorization", format!("Bearer {t}"))
                 .header("content-type", "application/json")
-                .body(Body::from(r#"{"old_password":"viewer123","password":"newpass123"}"#))
+                .body(Body::from(
+                    r#"{"old_password":"viewer123","password":"newpass123"}"#,
+                ))
                 .unwrap(),
         )
         .await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(json["code"], 0);
-        assert!(state.users.verify_login("viewer", "newpass123").await.unwrap().is_some());
+        assert!(
+            state
+                .users
+                .verify_login("viewer", "newpass123")
+                .await
+                .unwrap()
+                .is_some()
+        );
     }
 }
-

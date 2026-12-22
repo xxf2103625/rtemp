@@ -90,7 +90,10 @@ impl UserRepo for MemUserStore {
         list.sort_by(|a, b| b.created_at.cmp(&a.created_at).then(b.id.cmp(&a.id)));
         let total = list.len() as u64;
         let start = ((page - 1) as usize).saturating_mul(size as usize);
-        Ok((list.into_iter().skip(start).take(size as usize).collect(), total))
+        Ok((
+            list.into_iter().skip(start).take(size as usize).collect(),
+            total,
+        ))
     }
 
     async fn total(&self) -> AppResult<u64> {
@@ -154,11 +157,7 @@ impl UserRepo for MemUserStore {
         }
     }
 
-    async fn verify_login(
-        &self,
-        username: &str,
-        password: &str,
-    ) -> AppResult<Option<UserRec>> {
+    async fn verify_login(&self, username: &str, password: &str) -> AppResult<Option<UserRec>> {
         let rec = self.find_by_username(username).await?;
         if let Some(r) = &rec
             && verify_password(password, &r.password_hash)

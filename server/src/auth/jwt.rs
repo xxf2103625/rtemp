@@ -32,8 +32,8 @@ pub fn issue(
         exp,
         iat: now,
     };
-    let key = EncodingKey::from_secret(secret.as_bytes())
-        .map_err(|e| AppError::Internal(e.into()))?;
+    let key =
+        EncodingKey::from_secret(secret.as_bytes()).map_err(|e| AppError::Internal(e.into()))?;
     let token = encode(&Header::new(Algorithm::HS256), &claims, &key)
         .map_err(|e| AppError::Internal(e.into()))?;
     Ok((token, expires_in))
@@ -43,11 +43,9 @@ pub fn issue(
 pub fn verify(secret: &str, token: &str) -> AppResult<Claims> {
     let mut validation = Validation::new(Algorithm::HS256);
     validation.required_spec_claims = ["exp".into()].into_iter().collect();
-    let key = DecodingKey::from_secret(secret.as_bytes())
-        .map_err(|e| AppError::Internal(e.into()))?;
+    let key =
+        DecodingKey::from_secret(secret.as_bytes()).map_err(|e| AppError::Internal(e.into()))?;
     let data = decode::<Claims>(token, &key, &validation)
-    .map_err(|_| {
-        AppError::Unauthorized("登录已过期，请重新登录".to_string())
-    })?;
+        .map_err(|_| AppError::Unauthorized("登录已过期，请重新登录".to_string()))?;
     Ok(data.claims)
 }

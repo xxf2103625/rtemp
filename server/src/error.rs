@@ -1,6 +1,6 @@
+use axum::Json;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::Json;
 use serde_json::json;
 
 /// 业务错误：code 段与 HTTP 状态码一致，见 docs/API.md 错误码表。
@@ -33,11 +33,7 @@ impl AppError {
             AppError::Forbidden(m) => (StatusCode::FORBIDDEN, 40300, m.clone()),
             AppError::NotFound(m) => (StatusCode::NOT_FOUND, 40400, m.clone()),
             AppError::Conflict(m) => (StatusCode::CONFLICT, 40900, m.clone()),
-            AppError::TooManyRequests(m) => (
-                StatusCode::TOO_MANY_REQUESTS,
-                42900,
-                m.clone(),
-            ),
+            AppError::TooManyRequests(m) => (StatusCode::TOO_MANY_REQUESTS, 42900, m.clone()),
             AppError::Internal(_) | AppError::Db(_) => (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 50000,
@@ -55,7 +51,11 @@ impl IntoResponse for AppError {
             _ => {}
         }
         let (status, code, msg) = self.parts();
-        (status, Json(json!({ "code": code, "msg": msg, "data": null }))).into_response()
+        (
+            status,
+            Json(json!({ "code": code, "msg": msg, "data": null })),
+        )
+            .into_response()
     }
 }
 

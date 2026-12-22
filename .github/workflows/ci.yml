@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  backend:
+    name: Backend (fmt / clippy / test)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: rtemp
+          POSTGRES_PASSWORD: rtemp123
+          POSTGRES_DB: rtemp
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U rtemp"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: server
+      - name: rustfmt
+        run: cargo fmt --check
+      - name: clippy (default)
+        run: cargo clippy --all-targets -- -D warnings
+      - name: clippy (memory-store)
+        run: cargo clippy --features memory-store --all-targets -- -D warnings
+      - name: unit tests
+        run: cargo test
+      # 集成测试共享单库（含 delete from users），必须单线程串行
+      - name: integration tests (PostgreSQL)
+        env:
+          RTP_TEST_DATABASE_URL: postgres://rtemp:rtemp123@localhost:5432/rtemp
+        run: cargo test -- --ignored --test-threads=1
+
+  frontend:
+    name: Frontend (tsc / vite build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      # pnpm 版本取 web/package.json 的 packageManager 字段
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - name: install
+        run: pnpm install --frozen-lockfile
+      - name: build
+        run: pnpm build

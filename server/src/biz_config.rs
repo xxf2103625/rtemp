@@ -69,8 +69,14 @@ impl BizConfig {
     pub fn sections(&self) -> Vec<(&'static str, serde_json::Value)> {
         vec![
             ("site", serde_json::to_value(&self.site).expect("site")),
-            ("pagination", serde_json::to_value(&self.pagination).expect("pagination")),
-            ("password", serde_json::to_value(&self.password).expect("password")),
+            (
+                "pagination",
+                serde_json::to_value(&self.pagination).expect("pagination"),
+            ),
+            (
+                "password",
+                serde_json::to_value(&self.password).expect("password"),
+            ),
         ]
     }
 

@@ -8,9 +8,7 @@ use uuid::Uuid;
 use crate::auth::Role;
 use crate::biz_config::BizConfig;
 use crate::error::{AppError, AppResult};
-use crate::repo::{
-    BizStore, DUMMY_HASH, UserRec, UserRepo, hash_password, verify_password,
-};
+use crate::repo::{BizStore, DUMMY_HASH, UserRec, UserRepo, hash_password, verify_password};
 
 const USER_COLS: &str =
     "id, username, nickname, avatar, password_hash, roles, status, created_at, updated_at";
@@ -37,8 +35,7 @@ fn row_to_rec(row: &PgRow) -> AppResult<UserRec> {
     Ok(UserRec {
         id: row.try_get("id")?,
         username: row.try_get("username")?,
-        nickname: row.try_get("nickname")?
-        ,
+        nickname: row.try_get("nickname")?,
         avatar: row.try_get("avatar")?,
         password_hash: row.try_get("password_hash")?,
         roles,
@@ -50,7 +47,9 @@ fn row_to_rec(row: &PgRow) -> AppResult<UserRec> {
 
 /// LIKE 元字符转义（PG 默认转义符即反斜杠）；keyword 原文绑定，SQL 侧拼 `%$n%`
 fn like_escape(kw: &str) -> String {
-    kw.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
+    kw.replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_")
 }
 
 fn is_unique_violation(e: &sqlx::Error) -> bool {
@@ -110,7 +109,10 @@ impl UserRepo for PgUserStore {
         .bind(i64::from(page - 1) * i64::from(size))
         .fetch_all(&self.pool)
         .await?;
-        Ok((rows.iter().map(row_to_rec).collect::<AppResult<_>>()?, total as u64))
+        Ok((
+            rows.iter().map(row_to_rec).collect::<AppResult<_>>()?,
+            total as u64,
+        ))
     }
 
     async fn total(&self) -> AppResult<u64> {
@@ -189,11 +191,7 @@ impl UserRepo for PgUserStore {
         Ok(row.is_some())
     }
 
-    async fn verify_login(
-        &self,
-        username: &str,
-        password: &str,
-    ) -> AppResult<Option<UserRec>> {
+    async fn verify_login(&self, username: &str, password: &str) -> AppResult<Option<UserRec>> {
         let Some(rec) = self.find_by_username(username).await? else {
             // 时间均衡：用户不存在也跑一次 argon2（结果丢弃），
             // 否则响应时间差直接暴露"用户名不存在"
@@ -264,7 +262,9 @@ impl BizStore for PgBizStore {
             .execute(&self.pool)
             .await?;
         }
-        let rows = sqlx::query("select key, value from biz_config").fetch_all(&self.pool).await?;
+        let rows = sqlx::query("select key, value from biz_config")
+            .fetch_all(&self.pool)
+            .await?;
         let mut cfg = defaults.clone();
         for row in &rows {
             let key: String = row.try_get("key")?;
@@ -284,9 +284,8 @@ impl BizStore for PgBizStore {
             }
         }
         // 存量行整体再过一遍业务校验（手工 SQL 改坏的库启动即红，不带病服务）
-        cfg.validate().map_err(|e| {
-            AppError::Internal(anyhow::anyhow!("存量业务配置未通过校验: {e}"))
-        })?;
+        cfg.validate()
+            .map_err(|e| AppError::Internal(anyhow::anyhow!("存量业务配置未通过校验: {e}")))?;
         Ok(cfg)
     }
 
@@ -365,7 +364,10 @@ mod pg_tests {
         let repo = PgUserStore::new(pool.clone());
 
         // 种子仅空表写入（回归：删掉的种子账号重启不复活）
-        sqlx::query("delete from users").execute(&pool).await.unwrap();
+        sqlx::query("delete from users")
+            .execute(&pool)
+            .await
+            .unwrap();
         seed_users(&pool).await.unwrap();
         seed_users(&pool).await.unwrap(); // 二次调用表非空，跳过即可
         sqlx::query("delete from users where username = 'viewer'")
@@ -377,10 +379,18 @@ mod pg_tests {
             repo.find_by_username("viewer").await.unwrap().is_none(),
             "非空表 seed 必须跳过，不得复活已删种子账号"
         );
-        sqlx::query("delete from users").execute(&pool).await.unwrap();
+        sqlx::query("delete from users")
+            .execute(&pool)
+            .await
+            .unwrap();
         seed_users(&pool).await.unwrap(); // 还原种子账号供开发库使用
 
-        assert!(repo.verify_login("admin", "admin123").await.unwrap().is_some());
+        assert!(
+            repo.verify_login("admin", "admin123")
+                .await
+                .unwrap()
+                .is_some()
+        );
         assert!(repo.verify_login("admin", "bad").await.unwrap().is_none());
 
         let uname = format!("t_{}", &Uuid::new_v4().simple().to_string()[..16]);
@@ -401,19 +411,30 @@ mod pg_tests {
         assert_eq!(list[0].roles, vec![Role::Admin]);
 
         // 非法角色码进不了库（CHECK 约束）
-        let bad = sqlx::query("insert into users (username, nickname, password_hash, roles) \
-                               values ('__chk__', 'x', 'x', array['nope']::text[])")
-            .execute(&pool)
-            .await;
+        let bad = sqlx::query(
+            "insert into users (username, nickname, password_hash, roles) \
+                               values ('__chk__', 'x', 'x', array['nope']::text[])",
+        )
+        .execute(&pool)
+        .await;
         assert!(bad.is_err(), "CHECK 必须拒绝未知角色码");
 
-        repo.update_profile(id, "改名", &[Role::Viewer], 0).await.unwrap();
+        repo.update_profile(id, "改名", &[Role::Viewer], 0)
+            .await
+            .unwrap();
         let r = repo.find_by_id(id).await.unwrap().unwrap();
         assert_eq!((r.nickname.as_str(), r.status), ("改名", 0));
         assert_eq!(r.roles, vec![Role::Viewer]);
 
-        repo.update_password(id, &hash_password("newpwd1")).await.unwrap();
-        assert!(repo.verify_login(&uname, "newpwd1").await.unwrap().is_some());
+        repo.update_password(id, &hash_password("newpwd1"))
+            .await
+            .unwrap();
+        assert!(
+            repo.verify_login(&uname, "newpwd1")
+                .await
+                .unwrap()
+                .is_some()
+        );
 
         assert!(repo.remove(id).await.unwrap());
         assert!(!repo.remove(id).await.unwrap());
@@ -431,7 +452,10 @@ mod pg_tests {
         let store = PgBizStore::new(pool.clone());
         let defaults = crate::config::Config::load().unwrap().1;
         // 缺行补插：清表后 load 应写入 YAML 默认值
-        sqlx::query("delete from biz_config").execute(&pool).await.unwrap();
+        sqlx::query("delete from biz_config")
+            .execute(&pool)
+            .await
+            .unwrap();
         let cfg = store.load(&defaults).await.unwrap();
         assert_eq!(cfg.pagination.default_size, 20);
         let seeded: i64 = sqlx::query_scalar("select count(*) from biz_config")
@@ -467,7 +491,10 @@ mod pg_tests {
         assert!(store.load(&defaults).await.is_err());
 
         // 还原开发库默认态
-        sqlx::query("delete from biz_config").execute(&pool).await.unwrap();
+        sqlx::query("delete from biz_config")
+            .execute(&pool)
+            .await
+            .unwrap();
         store.load(&defaults).await.unwrap();
     }
 }

@@ -122,16 +122,16 @@ pub async fn me(
         .await?
         .ok_or_else(|| AppError::Unauthorized(TOKEN_EXPIRED.to_string()))?;
     if rec.status == 0 {
-        return Err(AppError::Unauthorized("账号已停用，请联系管理员".to_string()));
+        return Err(AppError::Unauthorized(
+            "账号已停用，请联系管理员".to_string(),
+        ));
     }
     ok(UserMe::from(&rec))
 }
 
 /// GET /api/auth/policy（任意登录态）：登录后可见的业务策略镜像——
 /// 密码规则、分页默认值。前端表单据此渲染，不再硬编码（docs/API.md）。
-pub async fn policy(
-    State(state): State<AppState>,
-) -> AppResult<Resp<serde_json::Value>> {
+pub async fn policy(State(state): State<AppState>) -> AppResult<Resp<serde_json::Value>> {
     let biz = state.biz.read();
     ok(serde_json::json!({
         "password": { "min_len": biz.password.min_len, "max_len": biz.password.max_len },

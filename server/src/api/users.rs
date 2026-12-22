@@ -156,17 +156,18 @@ pub async fn create(
     // 非 super 不能创建含 super_admin 的账号；且授权不得超出自身角色
     if !user.is_super() {
         if roles.allows(Role::SuperAdmin) {
-            return Err(AppError::Forbidden(
-                "无权授予超级管理员角色".to_string(),
-            ));
+            return Err(AppError::Forbidden("无权授予超级管理员角色".to_string()));
         }
         if roles.max_rank() > user.max_rank() {
-            return Err(AppError::Forbidden(
-                "不能授予高于自身的角色".to_string(),
-            ));
+            return Err(AppError::Forbidden("不能授予高于自身的角色".to_string()));
         }
     }
-    if state.users.find_by_username(&body.username).await?.is_some() {
+    if state
+        .users
+        .find_by_username(&body.username)
+        .await?
+        .is_some()
+    {
         return Err(AppError::Conflict("用户名已存在".to_string()));
     }
     let mut rec = new_rec();

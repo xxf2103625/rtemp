@@ -93,9 +93,8 @@ impl Config {
         let path = env_or("RTP_CONFIG_FILE", "config/default.yaml");
         let text = std::fs::read_to_string(&path)
             .map_err(|e| AppError::Internal(anyhow::anyhow!("读取配置文件 {path} 失败: {e}")))?;
-        let file: FileConfig = serde_yaml_ng::from_str(&text).map_err(|e| {
-            AppError::Internal(anyhow::anyhow!("配置文件 {path} 无效: {e}"))
-        })?;
+        let file: FileConfig = serde_yaml_ng::from_str(&text)
+            .map_err(|e| AppError::Internal(anyhow::anyhow!("配置文件 {path} 无效: {e}")))?;
         let r = file.runtime;
         let jwt_secret = env_or("RTP_JWT_SECRET", &r.jwt_secret);
         let jwt_expires_secs = env_parse("RTP_JWT_EXPIRES_SECS", r.jwt_expires_secs)?;
@@ -144,7 +143,10 @@ mod tests {
         // cargo test 的 cwd = server/，正好命中默认路径
         let (cfg, biz) = Config::load().expect("config/default.yaml 解析失败");
         assert_eq!(cfg.port, 8080);
-        assert_eq!(cfg.database_url, "postgres://rtemp:rtemp123@localhost:5432/rtemp");
+        assert_eq!(
+            cfg.database_url,
+            "postgres://rtemp:rtemp123@localhost:5432/rtemp"
+        );
         assert_eq!(cfg.cors_origins, vec!["http://localhost:5173".to_string()]);
         assert_eq!(biz.site.name, "rtemp 后台管理");
         assert_eq!(biz.pagination.default_size, 20);

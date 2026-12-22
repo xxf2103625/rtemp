@@ -110,8 +110,7 @@ pub trait UserRepo: Send + Sync {
     async fn remove(&self, id: Uuid) -> AppResult<bool>;
 
     /// 口令校验通过返回记录；否则 None（调用方统一报"用户名或密码错误"）。
-    async fn verify_login(&self, username: &str, password: &str)
-    -> AppResult<Option<UserRec>>;
+    async fn verify_login(&self, username: &str, password: &str) -> AppResult<Option<UserRec>>;
 }
 
 #[async_trait]

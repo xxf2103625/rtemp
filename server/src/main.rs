@@ -72,14 +72,19 @@ async fn main() {
     let addr: SocketAddr = format!("{}:{}", state.config.host, state.config.port)
         .parse()
         .expect("invalid HOST/PORT");
-    let listener = tokio::net::TcpListener::bind(addr).await.expect("bind failed");
+    let listener = tokio::net::TcpListener::bind(addr)
+        .await
+        .expect("bind failed");
     tracing::info!("rtemp-server listening on http://{addr}");
 
     // ConnectInfo：登录限流按对端 IP 计数（反代拓扑见 src/rate.rs 注释）
-    axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
-        .with_graceful_shutdown(shutdown_signal())
-        .await
-        .expect("server error");
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown_signal())
+    .await
+    .expect("server error");
 }
 
 /// Ctrl-C（前台）与 SIGTERM（systemd / docker stop）都走优雅停机
