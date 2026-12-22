@@ -1,6 +1,6 @@
--- 初始结构 + 种子（设计见 docs/DB.md §3）
--- biz_config 种子 JSON 必须与 BizConfig::default() 序列化一致，单测断言
--- （biz_config::tests::migration_seed_matches_defaults）。
+-- 初始结构（设计见 docs/DB.md §3）。
+-- 只建表不放种子：业务配置默认值唯一入口是 config/default.yaml 的 biz 段，
+-- 启动时对缺失行补插（docs/DB.md §4）。
 
 create extension if not exists pgcrypto;  -- gen_random_uuid()
 
@@ -22,11 +22,5 @@ create table biz_config (
   key        text primary key,            -- 'site' | 'pagination' | 'password'
   value      jsonb not null,              -- 对应 section 的 JSON，字段见 docs/API.md
   updated_at timestamptz not null default now(),
-  updated_by uuid references users (id)   -- UI 编辑人；迁移种子为 NULL
+  updated_by uuid references users (id)   -- UI 编辑人；启动补插为 NULL
 );
-
--- 默认值随建表写入：DB 是业务配置唯一事实源，无 env/文件层（docs/DB.md §4）
-insert into biz_config (key, value) values
-  ('site',       '{"name":"rtemp 后台管理","short_name":"rtemp"}'),
-  ('pagination', '{"default_size":20,"max_size":100}'),
-  ('password',   '{"max_len":64,"min_len":6}');

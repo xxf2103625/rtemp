@@ -1,0 +1,27 @@
+# rtemp 默认配置（唯一默认值入口，部署人员按需修改，详见 docs/USAGE.md §3）
+#
+# runtime: 启动期读取一次；同名 RTP_* 环境变量优先于本文件（部署覆盖）。
+# biz:     业务配置默认值，仅当 biz_config 表缺对应行时写入（首启种子）；
+#          行已存在后改本文件不影响运行值——已有库请用 UI（系统管理→业务配置）修改。
+# 两段字段都必须写全：缺字段/多字段启动直接报错，不做静默回落。
+
+runtime:
+  host: 0.0.0.0
+  port: 8080
+  database_url: postgres://rtemp:rtemp123@localhost:5432/rtemp
+  jwt_secret: rtemp-dev-secret-change-me
+  jwt_expires_secs: 86400
+  cors_origins:
+    - http://localhost:5173
+  static_dir: ../web/dist
+
+biz:
+  site:
+    name: rtemp 后台管理
+    short_name: rtemp
+  pagination:
+    default_size: 20
+    max_size: 100
+  password:
+    min_len: 6
+    max_len: 64

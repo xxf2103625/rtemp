@@ -13,7 +13,7 @@
 | Node.js | 26.15.1（Active LTS）| 本次由 22.17.0 经官方 pkg 升级（/usr/local/bin）；项目基线 >=22.22 |
 | npm | 11.21.3 | 随 Node 26 |
 | pnpm | 10.34.10 | `npm i -g pnpm@10`；Node 26 起 corepack 不再内置，旧断链 shim 已清理 |
-| Docker | 本机已装 | 提供 PostgreSQL 开发库 |
+| PostgreSQL | 17.11（brew services） | 开发库，无容器（见 USAGE §1） |
 
 ## 前端运行环境（Node 版本依据）
 
@@ -57,7 +57,8 @@ Node.js 官方支持状态（2026-12，新发布节奏：每年 4 月一个大�
 | tower-http | 0.7.1 | CORS、Trace、静态文件（生产托管前端产物） |
 | utoipa + swagger-ui | 6.0.0 | OpenAPI 文档 |
 | tracing / tracing-subscriber | 0.1.45 / 0.3.24 | 日志 |
-| dotenvy | 0.15.7 | 运行时配置（RTP_ 前缀环境变量 + 默认值） |
+| dotenvy | 0.15.7 | `.env` 注入 `RTP_*` 覆盖项（默认值在 YAML，env 只做覆盖） |
+| serde_yaml_ng | 0.10 | `config/default.yaml` 解析（runtime + biz 默认值唯一入口；serde_yaml 官方后继） |
 | mimalloc | 0.1.52 | 全局分配器 |
 | chrono / uuid | 最新 | 时间 / 主键 |
 

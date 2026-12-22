@@ -237,9 +237,8 @@ impl PgBizStore {
 
 #[async_trait]
 impl BizStore for PgBizStore {
-    async fn load(&self) -> AppResult<BizConfig> {
-        let defaults = BizConfig::default();
-        // 缺行补插兜底（手工删行/恢复出厂路径，docs/DB.md §4）
+    async fn load(&self, defaults: &BizConfig) -> AppResult<BizConfig> {
+        // 缺行补插：首启种子 / 手工删行后的恢复出厂路径（docs/DB.md §4）
         for (key, value) in defaults.sections() {
             sqlx::query(
                 "insert into biz_config (key, value) values ($1, $2) on conflict (key) do nothing",
@@ -250,7 +249,7 @@ impl BizStore for PgBizStore {
             .await?;
         }
         let rows = sqlx::query("select key, value from biz_config").fetch_all(&self.pool).await?;
-        let mut cfg = defaults;
+        let mut cfg = defaults.clone();
         for row in &rows {
             let key: String = row.try_get("key")?;
             let value: serde_json::Value = row.try_get("value")?;
@@ -356,9 +355,10 @@ mod pg_tests {
         let pool = test_pool().await;
         seed_users(&pool).await.unwrap(); // updated_by FK 需要 admin 存在
         let store = PgBizStore::new(pool.clone());
-        // 缺行补插：清表后 load 应回落默认
+        let defaults = crate::config::Config::load().unwrap().1;
+        // 缺行补插：清表后 load 应写入 YAML 默认值
         sqlx::query("delete from biz_config").execute(&pool).await.unwrap();
-        let cfg = store.load().await.unwrap();
+        let cfg = store.load(&defaults).await.unwrap();
         assert_eq!(cfg.pagination.default_size, 20);
         let seeded: i64 = sqlx::query_scalar("select count(*) from biz_config")
             .fetch_one(&pool)
@@ -375,7 +375,7 @@ mod pg_tests {
         edited.site.name = "改名测试".into();
         edited.pagination.max_size = 55;
         store.save(&edited, admin_id).await.unwrap();
-        let back = store.load().await.unwrap();
+        let back = store.load(&defaults).await.unwrap();
         assert_eq!(back.site.name, "改名测试");
         assert_eq!(back.pagination.max_size, 55);
 
@@ -384,16 +384,16 @@ mod pg_tests {
             .execute(&pool)
             .await
             .unwrap();
-        assert_eq!(store.load().await.unwrap().site.name, "改名测试");
-        // section JSON 未知字段：报错（deny_unknown_fields）
+        assert_eq!(store.load(&defaults).await.unwrap().site.name, "改名测试");
+        // section JSON 字段不完整：报错（无静默回落）
         sqlx::query("update biz_config set value = '{\"name\":\"x\",\"short_name\":\"y\",\"bogus\":1}' where key = 'site'")
             .execute(&pool)
             .await
             .unwrap();
-        assert!(store.load().await.is_err());
+        assert!(store.load(&defaults).await.is_err());
 
         // 还原开发库默认态
         sqlx::query("delete from biz_config").execute(&pool).await.unwrap();
-        store.load().await.unwrap();
+        store.load(&defaults).await.unwrap();
     }
 }

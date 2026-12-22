@@ -51,7 +51,7 @@ cd web && pnpm install && pnpm dev
 rtemp/
 ├── server/src/
 │   ├── main.rs            # 启动：tracing / 配置 / 监听 / 优雅停机
-│   ├── config.rs          # RTP_* 环境变量 → Config
+│   ├── config.rs          # YAML 默认值 + RTP_* env 覆盖 → Config（含 biz 默认值）
 │   ├── biz_config.rs      # BizConfig + SharedBiz（热替换句柄）+ 校验
 │   ├── state.rs           # AppState（config + SharedBiz + dyn UserRepo + dyn BizStore）
 │   ├── error.rs           # AppError → 统一信封 + HTTP 状态码
@@ -62,29 +62,32 @@ rtemp/
 │   │   ├── jwt.rs         # Claims：sub + username + roles + exp
 │   │   └── guard.rs       # AuthUser 提取器、required_role layer、auth_middleware
 │   ├── repo/              # mod: UserRepo/BizStore trait；pg: sqlx 实现；memory: 无库实现
-│   ├── migrations/        # 0001_init.sql：建表 + 业务配置默认值种子
 │   └── api/               # health / auth / meta / users / biz_config + 路由组装
+├── server/config/
+│   └── default.yaml       # 唯一默认值入口：runtime + biz 两段
+├── server/migrations/     # 0001_init.sql：只建表，不放种子
 ├── web/src/
 │   ├── api/               # types.ts 契约类型、http.ts axios 信封拦截
 │   ├── auth/role.ts       # RoleCode / ROLE_RANK / allows ——后端枚举的前端镜像
 │   ├── store/             # auth.ts（token+user，persist）、theme.ts（明暗，persist）
 │   ├── components/        # Auth（按钮级权限）、ThemeToggle、ChangePasswordModal
 │   ├── router/            # index 路由表、RequireAuth 守卫、BasicLayout 布局
-│   └── pages/             # Login / Dashboard / system/Users / NotFound
+│   └── pages/             # Login / Dashboard / system/{Users,BizConfig} / NotFound
 └── docs/                  # TECH / API / AUTH / USAGE
 ```
 
 ## 3. 配置项（后端）
 
-后端配置分两套，边界清晰：
+后端配置分两套，边界清晰，**默认值统一在 `server/config/default.yaml`**（唯一默认值入口）：
 
-- **运行时配置 `Config`**（`src/config.rs`）：进程怎么跑——端口、密钥、CORS、静态目录。只认环境变量，部署侧注入。
-- **业务共享配置 `BizConfig`**（`src/biz_config.rs`）：业务参数——站点名、分页、密码策略。内置默认值 < `server/config/biz.toml` < `BIZ_` 环境变量，启动期加载一次，业务模块经 `state.biz` 共享读取。
+- **运行时配置 `Config`**：进程怎么跑——端口、密钥、CORS、静态目录。YAML `runtime` 段给默认值，`RTP_*` 环境变量覆盖（部署侧注入，可写 `server/.env`）。
+- **业务共享配置 `BizConfig`**：业务参数——站点名、分页、密码策略。YAML `biz` 段只是默认值（表缺行时写入一次），运行期事实源是 `biz_config` 表，业务模块经 `state.biz` 共享读取。
 
-### 3.1 运行时配置（环境变量，可写入 `server/.env`）
+### 3.1 运行时配置（YAML `runtime` 段 + `RTP_*` 覆盖）
 
-| 变量 | 默认值 | 说明 |
+| 变量（覆盖项） | YAML 默认 | 说明 |
 | --- | --- | --- |
+| `RTP_CONFIG_FILE` | `config/default.yaml` | 默认值文件路径本身 |
 | `RTP_HOST` | `0.0.0.0` | 监听地址 |
 | `RTP_PORT` | `8080` | 监听端口 |
 | `RTP_DATABASE_URL` | `postgres://rtemp:rtemp123@localhost:5432/rtemp` | PostgreSQL 连接串 |
@@ -96,7 +99,7 @@ rtemp/
 
 ### 3.2 业务共享配置
 
-唯一事实源是 `biz_config` 表，**无 env/文件覆盖层**（设计依据见 [DB.md](DB.md) §4）。默认值随迁移建表写入；唯一编辑入口是页面 **系统管理 → 业务配置**（admin），保存即校验、落库、热生效，重启不丢。恢复出厂：删对应行后重启（按内置默认补插）。
+唯一事实源是 `biz_config` 表，**无 env 覆盖层**（设计依据见 [DB.md](DB.md) §4）。默认值 = YAML `biz` 段，仅在表缺对应行时写入（首启/删行后）；行存在后改 YAML 不影响运行值。运行期唯一编辑入口是页面 **系统管理 → 业务配置**（admin），保存即校验、落库、热生效，重启不丢。恢复出厂：删对应行后重启（按 YAML 补插）。
 
 | section | 字段 | 默认 | 约束（服务端校验） |
 | --- | --- | --- | --- |
@@ -104,7 +107,7 @@ rtemp/
 | `pagination` | `default_size` / `max_size` | 20 / 100 | ≥1；`max_size ≥ default_size`（列表 size 缺省/钳制值） |
 | `password` | `min_len` / `max_len` | 6 / 64 | 1 ≤ min ≤ max ≤ 128，按字符计（中文=1，三条改密路径统一走 `biz.check_password`） |
 
-新增业务参数：`BizConfig` 加 section/字段 + `Default` 值（新 section 另加迁移种子行），handler 经 `state.biz` 读取；section 内加字段零迁移（jsonb 缺键回落默认）；未知字段反序列化直接报错（`deny_unknown_fields`），改错 key 不会静默失效。
+新增业务参数：`BizConfig` 结构体加 section/字段 + YAML `biz` 段同步给默认值，handler 经 `state.biz` 读取。字段必须完整：YAML / 表行缺字段或多字段都直接报错（`deny_unknown_fields`，无静默回落）——已有库加字段后删行重启补插，或 UI 重存一次。
 
 ## 4. 功能使用说明
 

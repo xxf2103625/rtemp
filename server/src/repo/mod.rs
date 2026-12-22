@@ -110,9 +110,9 @@ pub trait UserRepo: Send + Sync {
 
 #[async_trait]
 pub trait BizStore: Send + Sync {
-    /// 读全部 section 并与默认值合并；缺行按 `BizConfig::default()` 补插
-    /// （docs/DB.md §4）。内存实现直接返回默认。
-    async fn load(&self) -> AppResult<BizConfig>;
+    /// 读全部 section；缺行按 `defaults`（来自 config/default.yaml 的 biz 段）
+    /// 补插后返回（docs/DB.md §4）。内存实现直接返回 defaults。
+    async fn load(&self, defaults: &BizConfig) -> AppResult<BizConfig>;
 
     /// 整段 upsert 全部 section，记录编辑人。内存实现为 no-op
     /// （生效值已由 `SharedBiz` 持有，进程内即时生效、重启丢失）。

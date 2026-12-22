@@ -10,10 +10,12 @@
 ## 2. 连接与启动时序
 
 ```
-compose 起 PG → 连接池(PgPool, max 10) → sqlx::migrate!() → 种子写入(幂等) → 加载 BizConfig(见 §4) → 挂路由
+读 config/default.yaml（runtime + biz 两段默认值，RTP_* env 覆盖 runtime）
+  → 连接池(PgPool, max 10) → sqlx::migrate!() → 用户种子(幂等)
+  → 业务配置加载：缺行按 YAML biz 段补插(见 §4) → 挂路由
 ```
 
-- 连接串：`RTP_DATABASE_URL`（并入现有 `RTP_*` 运行时配置），例
+- 连接串：YAML `runtime.database_url`，`RTP_DATABASE_URL` env 可覆盖，例
   `postgres://rtemp:rtemp123@localhost:5432/rtemp`。
 - 启动失败即退出（配置错误不降级跑）。
 
@@ -49,47 +51,41 @@ create table biz_config (
   key        text primary key,            -- 'site' | 'pagination' | 'password'
   value      jsonb not null,              -- 对应 section 的 JSON，字段见 API.md
   updated_at timestamptz not null default now(),
-  updated_by uuid references users (id)   -- UI 编辑人；迁移种子为 NULL
+  updated_by uuid references users (id)   -- UI 编辑人；启动补插为 NULL
 );
-
--- 默认值随建表写入（DB 创建即有默认配置，无 env/文件层）
-insert into biz_config (key, value) values
-  ('site',       '{"name":"rtemp 后台管理","short_name":"rtemp"}'),
-  ('pagination', '{"default_size":20,"max_size":100}'),
-  ('password',   '{"max_len":64,"min_len":6}');
--- 键序与 serde_json 序列化一致（Value 为 BTreeMap，字典序），单测按字面断言
+-- 迁移只建表不放种子：默认值唯一入口是 config/default.yaml 的 biz 段（§4）
 ```
 
 要点（一行一 section 的 KV-jsonb，而非单行宽表/一列一字段）：
 
-- **加业务参数零迁移**：新 section = 新行；section 内加字段 = JSON 新键，反序列化缺键回落 `BizConfig` 内置默认（`#[serde(default)]` 已具备）。
+- **加业务参数零迁移**：新 section = 新行（YAML 加段即自动补插）；section 内加字段 = JSON 新键，但**字段必须完整**（无 `serde(default)`，缺/多字段反序列化即报错）——已有库需删行重启补插或 UI 重存一次。
 - `value` 存**全量 section**（读-改-写整段 upsert），不做键级 merge，避免部分写入的半套配置。
 - UI 编辑记录 `updated_by`，排查"谁改的"够用；完整审计另表规划，不混进配置表。
 
-## 4. 业务配置加载：DB 唯一事实源，无 env/文件层
+## 4. 业务配置加载：DB 唯一事实源，YAML 只提供默认值
 
 ```
-启动：读 biz_config 三行 → 反序列化（缺键回落 Rust Default）→ Arc<BizConfig>
-     缺行（如手工删过）→ 按 Rust Default 补插（ON CONFLICT DO NOTHING）
+启动：读 biz_config 行 → 反序列化（字段必须完整，缺/多字段报错）→ Arc<BizConfig>
+     缺行（首启/手工删过）→ 按 config/default.yaml 的 biz 段补插（ON CONFLICT DO NOTHING）
 编辑：PUT /api/biz-config → 校验 → 整段 upsert → 换内存 Arc，即时生效
 ```
 
-- 默认值的唯一部署点 = **迁移建表时的 INSERT 种子**；`BIZ_*` env 与 `config/biz.toml` 已删除，配置只有一个来源、一个编辑入口（UI）。
-- 迁移种子与 `BizConfig::default()`（缺键回落用）必须一致，由单测断言（解析 0001_init.sql 中的种子值比对），改默认值只改一处会立刻红。
-- 恢复出厂：删对应行（或整表）后重启，按 `BizConfig::default()` 补插。
+- **默认值唯一入口 = `config/default.yaml` 的 `biz` 段**（部署人员手动修改）：只在表缺对应行时写入；行存在后改 YAML 不影响运行值——已有库改值走 UI。
+- 无 env 覆盖层、无 Rust `Default` 回落：YAML / DB 行字段不完整直接启动报错，杜绝静默半套配置。
+- 恢复出厂：删对应行（或整表）后重启，按 YAML 补插。
 
 ## 5. 种子数据（Rust 启动期，非 SQL）
 
 - `users`：admin/viewer 两账号 `insert ... on conflict (username) do nothing`。argon2 哈希必须进程内计算（PHC 串含随机盐），SQL 里写死哈希会把演示口令固化进迁移文件。
-- `biz_config`：默认值已在迁移内 INSERT（§3）；启动仅做缺行补插兜底。
+- `biz_config`：迁移不写行；启动按 YAML `biz` 段缺行补插（§4），补插行 `updated_by` 为 NULL。
 
 ## 6. 仓储接缝（对齐现有代码）
 
 ```
-repo/user.rs   trait UserRepo (async_trait)   ← 现 UserStore 方法签名平移
-               ├── PgUserStore   （sqlx runtime 查询，运行态）
-               └── MemUserStore  （现 UserStore 改名，单测/无库开发用）
-repo/biz.rs    PgBizConfigRepo: load_sections() / upsert_section(key, value, by)
+repo/mod.rs    trait UserRepo / BizStore (async_trait)
+repo/pg.rs     ├── PgUserStore / PgBizStore（sqlx runtime 查询，运行态）
+repo/memory.rs └── MemUserStore / MemBizStore（单测 / --features memory-store）
+BizStore::load(defaults) 的 defaults 即 YAML biz 段，由 main 传入。
 ```
 
 - trait 为 async（`async_trait`），方法语义内存/PG 两实现一致（含排序、冲突转 40900）；`AppState.users: Arc<dyn UserRepo>`。
@@ -109,7 +105,7 @@ psql -d postgres -c "create role rtemp login password 'rtemp123' createdb" \
 
 ## 8. 明确不做（防过度设计）
 
-- 业务配置的 env/文件覆盖层——已删除，默认值随迁移落库，UI 是唯一编辑入口。
+- 业务配置的 env 覆盖层——已删除；YAML 只供默认值（缺行时），运行期唯一编辑入口是 UI。
 - roles/permissions 表、动态角色——AUTH.md 既定代码级枚举。
 - 审计日志表——有真实需求再加 `audit_logs`，`updated_by` 先顶。
 - 软删除、乐观锁——后台模版单管理员写路径，唯一约束 + 整段 upsert 足够。

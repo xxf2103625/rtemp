@@ -160,8 +160,8 @@ pub struct MemBizStore;
 
 #[async_trait]
 impl BizStore for MemBizStore {
-    async fn load(&self) -> AppResult<BizConfig> {
-        Ok(BizConfig::default())
+    async fn load(&self, defaults: &BizConfig) -> AppResult<BizConfig> {
+        Ok(defaults.clone())
     }
 
     async fn save(&self, _cfg: &BizConfig, _by: Uuid) -> AppResult<()> {
@@ -183,7 +183,8 @@ mod tests {
     #[tokio::test]
     async fn mem_biz_store_defaults_and_noop_save() {
         let s = MemBizStore;
-        let cfg = s.load().await.unwrap();
+        let defaults = crate::config::Config::load().unwrap().1;
+        let cfg = s.load(&defaults).await.unwrap();
         assert_eq!(cfg.site.short_name, "rtemp");
         // save 为 no-op：生效值由 SharedBiz 持有
         s.save(&cfg, Uuid::new_v4()).await.unwrap();

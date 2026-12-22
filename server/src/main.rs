@@ -25,7 +25,9 @@ async fn main() {
         )
         .init();
 
-    let config = config::Config::from_env();
+    // YAML 默认值 + RTP_* 覆盖；返回（运行时配置，业务配置默认值）
+    let (config, biz_defaults) =
+        config::Config::load().expect("配置加载失败（config/default.yaml，docs/USAGE.md §3）");
 
     // 启动时序（docs/DB.md §2）：连接 → 迁移 → 种子 → 加载业务配置
     #[cfg(not(feature = "memory-store"))]
@@ -39,7 +41,7 @@ async fn main() {
         sqlx::migrate!().run(&pool).await.expect("数据库迁移失败");
         repo::seed_users(&pool).await.expect("种子账号写入失败");
         let store: Arc<dyn BizStore> = Arc::new(repo::PgBizStore::new(pool.clone()));
-        let biz = store.load().await.expect("业务配置加载失败");
+        let biz = store.load(&biz_defaults).await.expect("业务配置加载失败");
         let users: Arc<dyn UserRepo> = Arc::new(repo::PgUserStore::new(pool));
         (users, store, biz)
     };
@@ -49,7 +51,7 @@ async fn main() {
     let (users, biz_store, biz) = {
         tracing::warn!("memory-store 模式：用户与业务配置不落库，重启丢失");
         let store: Arc<dyn BizStore> = Arc::new(repo::memory::MemBizStore);
-        let biz = store.load().await.expect("业务配置加载失败");
+        let biz = store.load(&biz_defaults).await.expect("业务配置加载失败");
         let users: Arc<dyn UserRepo> = Arc::new(repo::memory::MemUserStore::seed());
         (users, store, biz)
     };

@@ -134,8 +134,9 @@ interface UserRow {      // 列表行，比 UserMe 多状态、少头像
 
 全量替换（整段读-改-写）。→ `data` 为新的生效值。
 
+- 请求体必须提供全部字段（缺字段/未知字段 → 400），无默认回落。
 - 服务端校验：`site.name` 1–64、`short_name` 1–32；`pagination.default_size ≥ 1`、`max_size ≥ default_size`；`1 ≤ password.min_len ≤ max_len ≤ 128`。失败 → 40000（首条中文描述）。
-- 成功即落库（`biz_config` 表，记录 `updated_by`）并热生效，无需重启。DB 是业务配置唯一事实源，无 env/文件覆盖层（[DB.md](DB.md) §4）。
+- 成功即落库（`biz_config` 表，记录 `updated_by`）并热生效，无需重启。DB 是业务配置唯一事实源，无 env 覆盖层；YAML 只供缺行时的默认值（[DB.md](DB.md) §4）。
 
 #### GET /api/roles
 
