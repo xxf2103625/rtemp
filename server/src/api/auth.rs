@@ -147,8 +147,21 @@ pub async fn policy(State(state): State<AppState>) -> AppResult<Resp<serde_json:
 pub struct UpdateProfileIn {
     #[validate(length(min = 1, max = 32, message = "昵称需 1-32 位"))]
     pub nickname: String,
-    /// 头像：无上传，只能取内置头像集内的同源路径，或 null 清除
+    /// 头像：内置头像集内的路径，或本人经 `POST /api/uploads` 得到的同源上传件路径；
+    /// null 清除。两类都是服务端生成的同源路径，不接受任意字符串
     pub avatar: Option<String>,
+}
+
+/// 服务端生成的上传件路径形状：`/uploads/<uuid>.<png|jpg|webp|gif>`
+fn is_upload_path(s: &str) -> bool {
+    let Some(rest) = s.strip_prefix("/uploads/") else {
+        return false;
+    };
+    // 只允许 name.ext 一段，扩展名限定在上传接口会产出的那几个
+    let Some((name, ext)) = rest.split_once('.') else {
+        return false;
+    };
+    uuid::Uuid::parse_str(name).is_ok() && matches!(ext, "png" | "jpg" | "webp" | "gif")
 }
 
 /// 本人自助改资料（PUT /api/auth/profile）：昵称 + 头像，不碰角色/状态。
@@ -159,9 +172,10 @@ pub async fn update_profile(
     Json(body): Json<UpdateProfileIn>,
 ) -> AppResult<Resp<serde_json::Value>> {
     body.validate()?;
-    // 无上传：头像只接受内置集内路径（或 null），杜绝任意字符串注入 <img src>
+    // 头像只接受内置集内路径或本服务生成的上传件路径（或 null），
+    // 杜绝任意字符串注入 <img src>（javascript:、外链、data: 长串等）
     if let Some(a) = &body.avatar
-        && !crate::repo::AVATARS.contains(&a.as_str())
+        && !(crate::repo::AVATARS.contains(&a.as_str()) || is_upload_path(a))
     {
         return Err(AppError::BadRequest("头像不在可选范围内".to_string()));
     }

@@ -33,6 +33,13 @@ export interface BizConfig {
   audit: { retention_days: number }; // 0 = 永久保留
 }
 
+/** POST /api/uploads 返回：url 为同源路径，可直接进 avatar */
+export interface UploadResult {
+  url: string;
+  size: number;
+  content_type: string;
+}
+
 /** 列表行，比 UserMe 多 status/updated_at */
 export interface UserRow {
   id: string;

@@ -86,7 +86,7 @@ interface UserRow {      // 列表行，比 UserMe 多 status/updated_at
 | username | 3–32 位，`[a-zA-Z0-9_]`，创建后不可改 |
 | password | 长度取业务共享配置 `password.min_len` / `max_len`（出厂 6–64），按字符计 |
 | nickname | 1–32 位 |
-| avatar | 无上传：只能取内置头像集（`GET /auth/policy` 的 `avatars`）内的同源路径或 `null`；个人中心可自助改（`PUT /auth/profile`） |
+| avatar | 内置头像集（`GET /auth/policy` 的 `avatars`）内的同源路径，或本人上传件路径（`POST /uploads` 返回的 `/uploads/<uuid>.<ext>`），或 `null`；个人中心可自助改（`PUT /auth/profile`） |
 | roles | 非空，元素必须落在 RoleCode 取值域内 |
 | status | 0 或 1 |
 
@@ -142,8 +142,19 @@ interface UserRow {      // 列表行，比 UserMe 多 status/updated_at
 { "nickname": "小艾", "avatar": "/avatars/a03.svg" }
 ```
 
-- `nickname` 1–32 位；`avatar` 可为 `null`（清除）或内置头像集内的同源路径，越界 → 40000 `头像不在可选范围内`（无上传，可选值见 `GET /api/auth/policy` 的 `avatars`）。
+- `nickname` 1–32 位；`avatar` 可为 `null`（清除）、内置头像集内的同源路径（见 `GET /api/auth/policy` 的 `avatars`），或本服务生成的上传件路径 `/uploads/<uuid>.<png|jpg|webp|gif>`。其它一律 40000 `头像不在可选范围内`——两类都是服务端生成的同源路径，杜绝任意字符串注入 `<img src>`（`javascript:`、外链、`data:` 长串等）。
 - 成功返回最新 `UserMe`，前端直接刷新会话（header 即时更新），省一次 `/auth/me`。
+
+#### POST /api/uploads
+
+图片上传（目前唯一用途是头像），任意登录态。`multipart/form-data`，字段名固定 `file`。
+
+→ `data: { "url": "/uploads/6f1c….png", "size": 70, "content_type": "image/png" }`；拿到 `url` 后由调用方存进 `avatar`（本接口不写库）。
+
+- **类型按 magic bytes 判定**，只认 PNG / JPEG / WebP / GIF；客户端声明的 Content-Type 与文件名一概不信，后缀叫 `.png` 的 SVG/文本 → 40000。svg 故意不支持：内嵌脚本会同源执行。
+- **文件名服务端生成**（UUID + 探测出的扩展名），用户输入不参与路径，`../` 与畸形文件名免疫；因此每个文件内容不可变，响应带 `Cache-Control: public, max-age=31536000, immutable`（404 不带，避免"先请求后写入"被钉死）。
+- 大小上限 `runtime.upload_max_mb`（默认 2 MB，框架层 body 上限同步放宽到"上限 + 1 MiB 边界开销"）。超限/非图片/无 `file` 字段 → 40000 中文描述。
+- `/uploads/*` **公开可读**（`<img>` 带不了 Authorization，UUID 名即不可枚举的凭证），不鉴权；文件落在 `runtime.upload_dir`。模版不建 uploads 表、不做缩略图，也不回收"上传后没保存"或删号后的残留文件。
 
 #### PUT /api/auth/password
 

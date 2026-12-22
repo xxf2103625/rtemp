@@ -21,6 +21,10 @@ runtime:
   cors_origins:
     - http://localhost:5173
   static_dir: ../web/dist
+  # 上传件（目前只有头像）落盘目录与单文件大小上限。启动即建目录，路径不可写立刻失败。
+  # 经 /uploads/* 公开读（<img> 带不了 Authorization，UUID 文件名即不可枚举凭证）
+  upload_dir: ./data/uploads
+  upload_max_mb: 2
 
 biz:
   site:

@@ -25,6 +25,9 @@ pub struct Config {
     pub jwt_expires_secs: i64,
     pub cors_origins: Vec<String>,
     pub static_dir: String,
+    /// 上传件落盘目录（经 `/uploads/*` 公开读）与单文件上限
+    pub upload_dir: String,
+    pub upload_max_mb: u32,
 }
 
 /// `config/default.yaml` 全文（两段都必须完整，deny_unknown_fields 防手滑）
@@ -48,6 +51,8 @@ pub struct RuntimeFile {
     pub allow_dev_jwt_secret: bool,
     pub cors_origins: Vec<String>,
     pub static_dir: String,
+    pub upload_dir: String,
+    pub upload_max_mb: u32,
 }
 
 fn env_or(key: &str, default: &str) -> String {
@@ -102,6 +107,16 @@ fn check_pool(max_connections: u32) -> AppResult<()> {
     Ok(())
 }
 
+/// 单文件上限 1 ~ 20 MB：下限挡 0（等于谁都传不上来），上限挡手滑输入的天文数字
+fn check_upload_mb(max_mb: u32) -> AppResult<u32> {
+    if !(1..=20).contains(&max_mb) {
+        return Err(AppError::Internal(anyhow::anyhow!(
+            "upload_max_mb 需在 1 ~ 20 之间，当前 {max_mb}（见 docs/USAGE.md §3）"
+        )));
+    }
+    Ok(max_mb)
+}
+
 impl Config {
     /// 读 YAML 默认值并应用 RTP_* 覆盖，返回（运行时配置，业务配置默认值）。
     /// 文件路径可用 `RTP_CONFIG_FILE` 指定，默认 `config/default.yaml`。
@@ -146,6 +161,8 @@ impl Config {
                 jwt_expires_secs,
                 cors_origins,
                 static_dir: env_or("RTP_STATIC_DIR", &r.static_dir),
+                upload_dir: env_or("RTP_UPLOAD_DIR", &r.upload_dir),
+                upload_max_mb: check_upload_mb(env_parse("RTP_UPLOAD_MAX_MB", r.upload_max_mb)?)?,
             },
             file.biz,
         ))
@@ -175,6 +192,8 @@ mod tests {
             biz.audit.retention_days, 0,
             "出厂默认永久保留，升级不自动删历史"
         );
+        assert_eq!(cfg.upload_max_mb, 2);
+        assert!(!cfg.upload_dir.is_empty());
     }
 
     #[test]

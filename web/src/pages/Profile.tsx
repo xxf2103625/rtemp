@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
-import { App, Avatar, Button, Card, Form, Input, Space, Tag } from "antd";
-import { UserOutlined } from "@ant-design/icons";
+import { App, Avatar, Button, Card, Form, Input, Space, Tag, Upload } from "antd";
+import { UploadOutlined, UserOutlined } from "@ant-design/icons";
 import { useQuery } from "@tanstack/react-query";
 import { usePolicy } from "../api/biz";
 import { api } from "../api/http";
-import type { RoleItem, UserMe } from "../api/types";
+import type { RoleItem, UploadResult, UserMe } from "../api/types";
 import { useAuth } from "../store/auth";
 
 interface ProfileForm {
@@ -27,6 +27,21 @@ export default function Profile() {
   const [form] = Form.useForm<ProfileForm>();
   const [avatar, setAvatar] = useState<string | null>(user?.avatar ?? null);
   const [saving, setSaving] = useState(false);
+  const [uploading, setUploading] = useState(false);
+
+  /** 上传只改本地待保存的 avatar；点保存才写库（失败原因由 http 拦截器弹过） */
+  const doUpload = async (file: File) => {
+    setUploading(true);
+    try {
+      const r = await api.upload<UploadResult>("/uploads", file);
+      setAvatar(r.url);
+      message.success("已上传，点保存后生效");
+    } catch {
+      /* 已提示 */
+    } finally {
+      setUploading(false);
+    }
+  };
 
   // 会话用户变化（如首次进入）时回填
   useEffect(() => {
@@ -54,8 +69,26 @@ export default function Profile() {
         <Form.Item label="当前头像">
           <Avatar size={64} src={avatar} icon={<UserOutlined />} />
         </Form.Item>
-        <Form.Item label="选择头像" extra="无上传，从内置头像集选择">
-          <Space wrap size={12}>
+        <Form.Item
+          label="选择头像"
+          extra="从内置头像集选，或上传自己的图片（PNG / JPEG / WebP / GIF，单张 ≤ 2 MB）"
+        >
+          <Space wrap size={12} align="start">
+            <Upload
+              beforeUpload={(f) => {
+                void doUpload(f);
+                return false; // 阻止 antd 自己发请求，走统一的 api 封装
+              }}
+              showUploadList={false}
+              accept="image/png,image/jpeg,image/webp,image/gif"
+            >
+              <Button icon={<UploadOutlined />} loading={uploading}>
+                上传头像
+              </Button>
+            </Upload>
+            <Button type="link" onClick={() => setAvatar(null)} disabled={!avatar}>
+              清除
+            </Button>
             {avatars.map((a) => {
               const selected = avatar === a;
               return (

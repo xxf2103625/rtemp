@@ -3,6 +3,7 @@ mod auth;
 mod biz_config;
 mod health;
 mod meta;
+mod upload;
 mod users;
 
 use axum::Router;
@@ -48,6 +49,13 @@ pub fn router(state: AppState) -> Router {
             axum::routing::put(auth::change_password).layer(audit_layer.clone()),
         )
         .route("/auth/profile", axum::routing::put(auth::update_profile))
+        // 图片上传（头像）：body 上限按配置放宽，其余接口仍走 axum 默认 2MB
+        .route(
+            "/uploads",
+            post(upload::upload).layer(axum::extract::DefaultBodyLimit::max(upload::body_limit(
+                state.config.upload_max_mb,
+            ))),
+        )
         .route("/roles", get(meta::roles))
         .route("/dashboard/summary", get(meta::summary))
         .route_layer(auth_layer.clone());
@@ -90,6 +98,13 @@ pub fn router(state: AppState) -> Router {
         .nest("/api", authed)
         .layer(cors_layer(&state))
         .with_state(state.clone());
+
+    // 上传件公开读：/uploads/<uuid>.<ext>（<img> 带不了 Authorization，UUID 名即凭证）。
+    // nest_service 是显式路由，优先于下面的 fallback_service，不会被 SPA 兜底吞掉；
+    // 目录在 main.rs 启动时已建好。文件名由服务端生成 ⇒ 内容不可变，给一年缓存。
+    let app = app
+        .nest_service("/uploads", ServeDir::new(&state.config.upload_dir))
+        .layer(axum::middleware::from_fn(immutable_on_success));
 
     // 生产托管前端产物；目录不存在（纯开发态）则仅暴露 API。
     // SPA fallback 之前先拦掉 /api 前缀：未知接口路径给 40400 信封，不给 index.html。
@@ -150,6 +165,19 @@ pub fn router(state: AppState) -> Router {
     app.layer(axum::middleware::from_fn(request_id_span))
         .layer(PropagateRequestIdLayer::x_request_id())
         .layer(SetRequestIdLayer::x_request_id(MakeRequestUuid))
+}
+
+/// 上传件命中即给一年缓存（UUID 文件名不会变内容）。404 不缓存：文件可能"先被请求
+/// 后被写入"，把未命中钉一年会永远看不到新文件。
+async fn immutable_on_success(req: Request, next: axum::middleware::Next) -> Response {
+    let mut res = next.run(req).await;
+    if res.status().is_success() {
+        res.headers_mut().insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("public, max-age=31536000, immutable"),
+        );
+    }
+    res
 }
 
 /// 把 X-Request-Id 绑进当前 span（缺头说明不走 router 的直连测试，用 `-` 占位）。
@@ -675,6 +703,101 @@ mod http_tests {
         assert_eq!(status, StatusCode::BAD_REQUEST);
         let j = wait_audit_total(&app, &auth, 2).await;
         assert_eq!(j["data"]["list"][0]["status"], 400, "倒序：最新在前");
+    }
+
+    /// 拼一个 multipart 请求体（axum 的 Multipart 提取器要求真边界，不能只给 bytes）
+    fn multipart(boundary: &str, filename: &str, data: &[u8]) -> (Body, String) {
+        let mut v = Vec::new();
+        v.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
+        v.extend_from_slice(
+            format!("content-disposition: form-data; name=\"file\"; filename=\"{filename}\"\r\n")
+                .as_bytes(),
+        );
+        v.extend_from_slice(b"content-type: application/octet-stream\r\n\r\n");
+        v.extend_from_slice(data);
+        v.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+        let ct = format!("multipart/form-data; boundary={boundary}");
+        (Body::from(v), ct)
+    }
+
+    /// 上传全链路：真 PNG 落盘 → 经 /uploads/* 取回（证明没被 SPA 兜底吞）→
+    /// 头像接受该路径；伪装成 png 的文本被拒；头像不接受任意字符串
+    #[tokio::test]
+    async fn upload_then_use_as_avatar() {
+        let (app, state) = app().await;
+        let auth = format!("Bearer {}", token_for(&state, "admin").await);
+        let png: Vec<u8> = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4];
+
+        let (body, ct) = multipart("b1", "photo.png", &png);
+        let req = Request::builder()
+            .method("POST")
+            .uri("/api/uploads")
+            .header("content-type", ct)
+            .header("authorization", auth.clone())
+            .body(body)
+            .unwrap();
+        let (status, j) = body_json(&app, req).await;
+        assert_eq!(status, StatusCode::OK, "真 PNG 应通过: {j}");
+        let url = j["data"]["url"].as_str().unwrap().to_string();
+        assert!(
+            url.starts_with("/uploads/") && url.ends_with(".png"),
+            "{url}"
+        );
+        assert_eq!(j["data"]["content_type"], "image/png");
+        // 文件名由服务端生成，客户端给的 photo.png 不参与
+        assert!(!url.contains("photo"), "文件名应随机化: {url}");
+
+        // 取回：命中静态服务（不是 SPA 兜底的 index.html），且给一年缓存
+        let resp = app
+            .clone()
+            .oneshot(Request::builder().uri(&url).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(
+            resp.headers()
+                .get(axum::http::header::CACHE_CONTROL)
+                .unwrap(),
+            "public, max-age=31536000, immutable"
+        );
+        let bytes = axum::body::to_bytes(resp.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        assert_eq!(&bytes[..], &png[..], "取回内容必须与上传一致");
+
+        // 头像接受上传件路径
+        let put = |avatar: &str| {
+            let body = format!(r#"{{"nickname":"超级管理员","avatar":"{avatar}"}}"#);
+            Request::builder()
+                .method("PUT")
+                .uri("/api/auth/profile")
+                .header("content-type", "application/json")
+                .header("authorization", auth.clone())
+                .body(Body::from(body))
+                .unwrap()
+        };
+        let (status, j) = body_json(&app, put(&url)).await;
+        assert_eq!(status, StatusCode::OK, "上传件应可作头像: {j}");
+
+        // 伪造形状（非 UUID 名）拒绝
+        let (status, _) = body_json(&app, put("/uploads/me.png")).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "头像只认服务端生成的形状");
+
+        // 后缀叫 png 的文本拒绝
+        let (body, ct) = multipart("b2", "x.png", b"<svg onload=alert(1)>");
+        let req = Request::builder()
+            .method("POST")
+            .uri("/api/uploads")
+            .header("content-type", ct)
+            .header("authorization", auth)
+            .body(body)
+            .unwrap();
+        let (status, _) = body_json(&app, req).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "按字节判类型，不信后缀");
+
+        // 清理测试落盘文件
+        let name = url.rsplit('/').next().unwrap();
+        let _ = std::fs::remove_file(std::path::Path::new(&state.config.upload_dir).join(name));
     }
 
     /// X-Request-Id 贯穿：没带就生成 UUID 并回写响应头；上游带了就原样复用（网关串联）

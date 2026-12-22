@@ -32,6 +32,10 @@ async fn main() {
     let (config, biz_defaults) =
         config::Config::load().expect("配置加载失败（config/default.yaml，docs/USAGE.md §3）");
 
+    // 上传目录启动就建好：路径不可写要在这里炸，而不是等第一次上传才 500
+    std::fs::create_dir_all(&config.upload_dir)
+        .unwrap_or_else(|e| panic!("上传目录 {} 不可用: {e}", config.upload_dir));
+
     // 启动时序（docs/DB.md §2）：连接 → 迁移 → 种子 → 加载业务配置
     #[cfg(not(feature = "memory-store"))]
     let (users, biz_store, biz, audit) = {

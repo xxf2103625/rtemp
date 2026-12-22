@@ -93,6 +93,8 @@ rtemp/
 | `RTP_HOST` | `0.0.0.0` | 监听地址 |
 | `RTP_PORT` | `8080` | 监听端口 |
 | `RTP_DATABASE_URL` | `postgres://rtemp:rtemp123@localhost:5432/rtemp` | PostgreSQL 连接串 |
+| `RTP_UPLOAD_DIR` | `./data/uploads` | 上传件（头像）落盘目录，启动即建；**要放持久化存储并随库备份**（文件不在数据库里） |
+| `RTP_UPLOAD_MAX_MB` | `2` | 单张上传大小上限（1~20 MB） |
 | `RTP_DB_MAX_CONNECTIONS` | `10` | 连接池上限（1~100，上限受 PG `max_connections` 约束）。并发 DB 请求的第一道天花板：实测 90 并发打列表、上限 10 时 p50 从 ~10ms 涨到 70ms（排队等连接）。经验值 = PG `max_connections` ÷ 实例数，留余量给运维连接 |
 | `RTP_JWT_SECRET` | `rtemp-dev-secret-change-me` | **生产必改**，HS256 签名密钥；空值拒绝启动，出厂值 release 构建拒绝启动 |
 | `RTP_JWT_EXPIRES_SECS` | `86400` | token 有效期（秒），合法区间 1 ~ 2592000。它同时决定吊销缓存的保留时长（TTL 取此值）；**调小**后已签发的旧 token 仍按旧 `exp` 存活，而吊销条目按新值提前回收，可能提前"复活"——调小后等旧 token 自然过期再依赖吊销 |
@@ -141,7 +143,7 @@ rtemp/
 
 ### 个人中心（任意登录态）
 
-右上角用户名 → 个人中心（`/profile`）：自助改**昵称**与**头像**。头像无上传，只能从内置卡通头像集（12 个动物/风景/元素，非真人）中选一个或清除；可选值由后端下发（`GET /api/auth/policy` 的 `avatars`），保存后 header 即时更新。用户名与角色只读（角色由管理员在用户管理里改）。
+右上角用户名 → 个人中心（`/profile`）：自助改**昵称**与**头像**。头像两种来源——内置卡通头像集（12 个动物/风景/元素，非真人，可选值由 `GET /api/auth/policy` 的 `avatars` 下发），或点**上传头像**传自己的图片（PNG/JPEG/WebP/GIF，单张 ≤ 2 MB，按文件内容判定类型，后缀不算）；也可**清除**。上传只改本地待保存值，点**保存**才写库，成功后 header 即时更新。用户名与角色只读（角色由管理员在用户管理里改）。
 
 ### 修改密码
 
@@ -231,6 +233,7 @@ RTP_JWT_SECRET=<强随机> ./target/release/rtemp-server
 - [ ] 种子账号 admin 密码已改（登录后可直接改密）
 - [ ] `RUST_LOG=rtemp_server=info` 降噪
 - [ ] `RTP_DB_MAX_CONNECTIONS` 按实例数与 PG `max_connections` 核算（§3.1）
+- [ ] `RTP_UPLOAD_DIR` 指向持久化卷并纳入备份（上传的头像不在数据库里，只备库会丢图）；多实例共享上传要换共享存储或对象存储
 
 ## 7. 测试
 

@@ -122,6 +122,13 @@ export const api = {
     const resp = await http.delete<Res<T>>(url);
     return resp.data.data;
   },
+  /** multipart 上传（字段名固定 file）；错误与其他接口同一条路（信封 msg + 请求 ID 提示） */
+  upload: async <T>(url: string, file: File | Blob): Promise<T> => {
+    const fd = new FormData();
+    fd.append("file", file);
+    const resp = await http.post<Res<T>>(url, fd);
+    return resp.data.data;
+  },
 };
 
 export default http;
