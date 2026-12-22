@@ -194,7 +194,7 @@ rtemp/
 1. `api/` 下写 handler，返回 `ok(data)` / `ok_empty()`，错误用 `AppError` 五变体；
 2. `api/mod.rs` 挂载：仅需登录态 → `plain_authed`；要角色门槛 → 新开一组路由，**层序必须** `.route_layer(auth_layer)` 在内、`.layer(required_role(Role::X))` 在外（写反则角色判定被整体跳过，见 [AUTH.md](AUTH.md) §3）；
 3. DTO 用 `validator` derive，`ValidationErrors` 会自动转 40000；
-4. 同步更新 `docs/API.md` 与前端 `api/types.ts`。
+4. 同步更新 `docs/API.md` 与前端 `api/types.ts`——文档里的 `#### METHOD /api/...` 标题要和路由表对得上，§7 的契约漂移测试会双向检查。
 
 ### 加审计（给某个接口开审计）
 
@@ -256,6 +256,8 @@ cd server && cargo clippy          # lint
 cd web && pnpm test                # 前端单测（vitest：role 逻辑 + http 信封拦截器）
 cd web && pnpm build               # tsc 类型检查 + 构建
 ```
+
+`cargo test` 里有个防漂移的钉子：`api::contract_tests::api_doc_and_route_table_agree` 解析 `docs/API.md` 的 `#### METHOD /api/...` 标题与 `api/mod.rs` 的 `.route(...)` 路由表，双向比对（参数段名 `{id}`/`{uid}` 视为同一位置）。文档写了但路由没有、或路由有而文档没写，都会失败并打印差集——改接口时不必指望人记得同步文档。
 
 ## 8. 常见问题
 

@@ -141,10 +141,10 @@ fn build_filter(q: &AuditQuery) -> AppResult<AuditFilter> {
         .as_deref()
         .map(|v| parse_bound(v, true))
         .transpose()?;
-    if let (Some(f), Some(t)) = (from, to) {
-        if f > t {
-            return Err(AppError::BadRequest("开始时间不能晚于结束时间".to_string()));
-        }
+    if let (Some(f), Some(t)) = (from, to)
+        && f > t
+    {
+        return Err(AppError::BadRequest("开始时间不能晚于结束时间".to_string()));
     }
     Ok(AuditFilter {
         actor: blank(&q.actor),

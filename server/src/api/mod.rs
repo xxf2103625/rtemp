@@ -1103,3 +1103,125 @@ mod http_tests {
         assert_eq!(status, StatusCode::OK, "吊销只杀旧 token，不牵连新登录");
     }
 }
+/// 文档与路由表的漂移检测：`docs/API.md` 是手写契约，改接口时最容易忘记同步它。
+/// 两边各解析一遍再双向比对——文档写了但路由没有 = 前端照着 404；
+/// 路由有但文档没有 = 别人永远不知道有这个接口。
+#[cfg(test)]
+mod contract_tests {
+    use std::collections::BTreeSet;
+
+    const METHODS: [&str; 7] = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
+
+    /// 参数段名不参与比较：`{id}` 与 `{uid}` 是同一个位置
+    fn normalize(method: &str, path: &str) -> String {
+        let p: String = path
+            .split('/')
+            .map(|seg| {
+                if seg.starts_with('{') && seg.ends_with('}') {
+                    "{}"
+                } else {
+                    seg
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("/");
+        // 路由表里公开接口写全路径（/api/health），鉴权接口写相对路径（/auth/me，
+        // 由 .nest("/api") 挂载）；统一到 /api/... 再比
+        let full = if p == "/api" || p.starts_with("/api/") {
+            p
+        } else {
+            format!("/api{p}")
+        };
+        format!("{method} {full}")
+    }
+
+    /// 文档侧：`#### GET /api/xxx` 形式的接口标题
+    fn doc_endpoints(md: &str) -> BTreeSet<String> {
+        let mut out = BTreeSet::new();
+        for line in md.lines() {
+            let Some(rest) = line.strip_prefix("#### ") else {
+                continue;
+            };
+            let mut it = rest.split_whitespace();
+            let (Some(m), Some(p)) = (it.next(), it.next()) else {
+                continue;
+            };
+            if !METHODS.contains(&m) || !p.starts_with("/api") {
+                continue;
+            }
+            out.insert(normalize(m, p));
+        }
+        out
+    }
+
+    /// 路由侧：扫 `.route("路径", get(a).post(b)…)`，括号配平取整段，段内出现哪个
+    /// 方法构造器就算哪个接口（`axum::routing::put(` 也算 put）
+    fn route_endpoints(src: &str) -> BTreeSet<String> {
+        let mut out = BTreeSet::new();
+        let bytes = src.as_bytes();
+        let mut from = 0usize;
+        while let Some(rel) = src[from..].find(".route(") {
+            let start = from + rel + ".route(".len();
+            let mut depth = 1usize;
+            let mut end = start;
+            while end < bytes.len() {
+                match bytes[end] {
+                    b'(' => depth += 1,
+                    b')' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+                end += 1;
+            }
+            let seg = &src[start..end.min(src.len())];
+            if let Some(path) = seg.split('"').nth(1)
+                && path.starts_with('/')
+            {
+                for m in METHODS {
+                    if seg.contains(&format!("{}(", m.to_lowercase())) {
+                        out.insert(normalize(m, path));
+                    }
+                }
+            }
+            from = end;
+        }
+        out
+    }
+
+    #[test]
+    fn api_doc_and_route_table_agree() {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../docs/API.md");
+        let md = std::fs::read_to_string(root).expect("读不到 docs/API.md");
+        let src = include_str!("mod.rs");
+
+        let doc = doc_endpoints(&md);
+        let routes = route_endpoints(src);
+
+        // 解析本身要先可信，否则"两边都解析出 0 条"会假装通过
+        assert!(
+            doc.len() >= 15,
+            "文档只解析出 {} 条接口，八成是标题格式变了",
+            doc.len()
+        );
+        assert!(
+            routes.len() >= 15,
+            "路由表只解析出 {} 条接口，八成是 .route 写法变了",
+            routes.len()
+        );
+
+        let only_doc: Vec<&String> = doc.difference(&routes).collect();
+        let only_route: Vec<&String> = routes.difference(&doc).collect();
+        assert!(
+            only_doc.is_empty(),
+            "docs/API.md 写了但路由表里没有（前端照着打会 404）：{only_doc:?}"
+        );
+        assert!(
+            only_route.is_empty(),
+            "路由表有但 docs/API.md 没写（别人不知道有这个接口）：{only_route:?}"
+        );
+    }
+}
