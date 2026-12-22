@@ -94,7 +94,7 @@ rtemp/
 | `RTP_PORT` | `8080` | 监听端口 |
 | `RTP_DATABASE_URL` | `postgres://rtemp:rtemp123@localhost:5432/rtemp` | PostgreSQL 连接串 |
 | `RTP_JWT_SECRET` | `rtemp-dev-secret-change-me` | **生产必改**，HS256 签名密钥；空值拒绝启动，出厂值 release 构建拒绝启动 |
-| `RTP_JWT_EXPIRES_SECS` | `86400` | token 有效期（秒），合法区间 1 ~ 2592000 |
+| `RTP_JWT_EXPIRES_SECS` | `86400` | token 有效期（秒），合法区间 1 ~ 2592000。它同时决定吊销缓存的保留时长（TTL 取此值）；**调小**后已签发的旧 token 仍按旧 `exp` 存活，而吊销条目按新值提前回收，可能提前"复活"——调小后等旧 token 自然过期再依赖吊销 |
 | `RTP_ALLOW_DEV_JWT_SECRET` | `false` | 演示场景显式放行出厂密钥（debug 构建隐式放行、仅告警） |
 | `RTP_CORS_ORIGINS` | `http://localhost:5173` | 允许的跨域来源，逗号分隔；精确匹配（`*` 不是通配符），非法值启动即报错 |
 | `RTP_STATIC_DIR` | `../web/dist` | 前端产物目录，不存在则只暴露 API |
