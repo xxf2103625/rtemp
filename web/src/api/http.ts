@@ -53,12 +53,22 @@ const handleUnauthorized = () => {
   }
 };
 
+/** 后端 X-Request-Id：报错时一并给出，用户截图/复述就能对上服务端日志行 */
+const ridOf = (headers: unknown): string | null => {
+  if (!headers || typeof headers !== "object") return null;
+  const v = (headers as Record<string, unknown>)["x-request-id"];
+  return typeof v === "string" && v ? v : null;
+};
+
+const withRid = (msg: string, rid: string | null) =>
+  rid ? `${msg}（请求 ID ${rid}）` : msg;
+
 /** 信封 code != 0：40100 清会话跳登录，其余弹 msg 并 reject */
-const fail = (body: Res<unknown>): Promise<never> => {
+const fail = (body: Res<unknown>, rid: string | null = null): Promise<never> => {
   if (body.code === 40100) {
     handleUnauthorized();
   } else {
-    notifyError(body.msg);
+    notifyError(withRid(body.msg, rid));
   }
   return Promise.reject(new ApiError(body.code, body.msg));
 };
@@ -70,21 +80,25 @@ http.interceptors.response.use(
   (resp) => {
     // 后端约定 HTTP 状态码与 code 段一致，这里是防御性兜底（200 但 code != 0）
     if (isEnvelope(resp.data) && resp.data.code !== 0) {
-      return fail(resp.data);
+      return fail(resp.data, ridOf(resp.headers));
     }
     return resp;
   },
   (error: AxiosError<Res<unknown>>) => {
     const body = error.response?.data;
-    if (isEnvelope(body)) return fail(body);
+    const rid = ridOf(error.response?.headers);
+    if (isEnvelope(body)) return fail(body, rid);
     if (error.response?.status === 401) {
       handleUnauthorized();
       return Promise.reject(error);
     }
     notifyError(
-      error.response
-        ? `请求失败（HTTP ${error.response.status}）`
-        : "网络异常，请稍后重试",
+      withRid(
+        error.response
+          ? `请求失败（HTTP ${error.response.status}）`
+          : "网络异常，请稍后重试",
+        rid,
+      ),
     );
     return Promise.reject(error);
   },

@@ -31,6 +31,16 @@
 
 框架层错误同样走信封：请求体/查询参数解析失败 → 40000（`请求体格式错误` / `查询参数格式错误`，原始 rejection 只进 debug 日志）；未知 `/api/*` 路径 → 40400 `接口不存在`（不会被 SPA fallback 吞成 index.html）。
 
+### 请求 ID
+
+每个响应都带 `X-Request-Id`：请求头已带（上游网关已生成）就原样复用，没有才生成 UUID。同一个 id 出现在三处：
+
+- 响应头 `X-Request-Id`；跨域时经 `Access-Control-Expose-Headers` 放行，前端脚本才读得到。
+- 服务端日志的 span 上下文：`WARN http{rid=8f3c…}: rtemp_server::api::auth: login failed …`。这条请求内的所有日志（含 500 细节、审计写入失败、spawn 出去的异步写入）自动带，handler 无需传参。
+- 前端错误提示尾部：`用户名或密码错误（请求 ID 8f3c…）`。
+
+纯排障线索：不参与鉴权、不入库、不进信封。
+
 ### 认证
 
 - `Authorization: Bearer <jwt>`，HS256，有效期 24h。

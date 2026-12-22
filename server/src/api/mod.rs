@@ -14,7 +14,9 @@ use axum::routing::{get, post};
 use tower::Service;
 use tower_http::compression::{CompressionLayer, CompressionLevel};
 use tower_http::cors::CorsLayer;
+use tower_http::request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer};
 use tower_http::services::{ServeDir, ServeFile};
+use tracing::Instrument;
 
 use crate::auth::{Role, guard};
 use crate::error::AppError;
@@ -134,12 +136,34 @@ pub fn router(state: AppState) -> Router {
     // 不压缩首屏仍是原文：实测 1.29 MB 原文 vs ~330 kB gzip。级别取 4 而不是各算法默认值
     // （br 默认 11）：300 kB 的 react chunk 压一次要 ~100ms CPU/请求，4 级体积只大几个百分点。
     // 小响应由 tower-http 默认谓词（SizeAbove + 内容类型白名单）跳过，不白烧 CPU。
-    app.layer(
+    let app = app.layer(
         CompressionLayer::new()
             .gzip(true)
             .br(true)
             .quality(CompressionLevel::Precise(4)),
-    )
+    );
+    // 请求 ID 贯穿（从外到内）：
+    // 1. SetRequestId：上游网关/nginx 已带 X-Request-Id 就复用，没有才生成 UUID；
+    // 2. Propagate：把同一个 id 回写响应头，前端提示能带上，用户报障一句话对上日志行；
+    // 3. request_id_span：把 id 放进 tracing span，这条请求里所有日志（含 error.rs 报错、
+    //    审计 spawn 出去的写入）自动带 rid，不必每个 handler 传参。
+    app.layer(axum::middleware::from_fn(request_id_span))
+        .layer(PropagateRequestIdLayer::x_request_id())
+        .layer(SetRequestIdLayer::x_request_id(MakeRequestUuid))
+}
+
+/// 把 X-Request-Id 绑进当前 span（缺头说明不走 router 的直连测试，用 `-` 占位）。
+/// 用 `instrument` 而不是 `span.enter()`：跨 await 持有 EnterGuard 在任务被别的线程
+/// 续接时会踩 tracing 的同线程丢弃断言。
+async fn request_id_span(req: Request, next: axum::middleware::Next) -> Response {
+    let rid = req
+        .headers()
+        .get("x-request-id")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("-")
+        .to_string();
+    let span = tracing::info_span!("http", rid = %rid);
+    async move { next.run(req).await }.instrument(span).await
 }
 
 /// 基础安全头。CSP 的 style-src 'unsafe-inline' 是 antd css-in-js 的硬需求；
@@ -198,6 +222,8 @@ fn cors_layer(state: &AppState) -> CorsLayer {
             Method::OPTIONS,
         ])
         .allow_headers([header::CONTENT_TYPE, header::AUTHORIZATION])
+        // 跨域（前端 dev 5173 → 8080）时浏览器才需要显式放行读这个响应头
+        .expose_headers([header::HeaderName::from_static("x-request-id")])
         .max_age(std::time::Duration::from_secs(600))
 }
 
@@ -649,6 +675,45 @@ mod http_tests {
         assert_eq!(status, StatusCode::BAD_REQUEST);
         let j = wait_audit_total(&app, &auth, 2).await;
         assert_eq!(j["data"]["list"][0]["status"], 400, "倒序：最新在前");
+    }
+
+    /// X-Request-Id 贯穿：没带就生成 UUID 并回写响应头；上游带了就原样复用（网关串联）
+    #[tokio::test]
+    async fn request_id_generated_and_propagated() {
+        let (app, _) = app().await;
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/site")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let rid = resp
+            .headers()
+            .get("x-request-id")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default()
+            .to_string();
+        uuid::Uuid::parse_str(&rid).unwrap_or_else(|e| panic!("应生成 UUID，实际 {rid:?}（{e}）"));
+
+        let resp = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/site")
+                    .header("x-request-id", "gw-trace-1")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            resp.headers().get("x-request-id").unwrap(),
+            "gw-trace-1",
+            "上游 id 必须原样回显，否则跨服务链路断在这里"
+        );
     }
 
     fn bearer(t: &str) -> String {
