@@ -19,6 +19,7 @@ pub struct BizConfig {
     pub site: SiteConfig,
     pub pagination: PaginationConfig,
     pub password: PasswordConfig,
+    pub audit: AuditConfig,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -41,6 +42,14 @@ pub struct PaginationConfig {
 pub struct PasswordConfig {
     pub min_len: usize,
     pub max_len: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AuditConfig {
+    /// 审计日志保留天数，0 = 永久保留（不清理）。超级管理员在业务配置里改，
+    /// 清理任务每小时读一次当前值（src/retain.rs）。
+    pub retention_days: u32,
 }
 
 /// 业务配置的进程内共享句柄：读多写极少，读侧克隆 `Arc` 即可，
@@ -77,6 +86,7 @@ impl BizConfig {
                 "password",
                 serde_json::to_value(&self.password).expect("password"),
             ),
+            ("audit", serde_json::to_value(&self.audit).expect("audit")),
         ]
     }
 
@@ -113,6 +123,12 @@ impl BizConfig {
         if self.password.min_len > self.password.max_len {
             return Err(AppError::BadRequest("密码最短长度不能大于最长长度".into()));
         }
+        // 0 是合法值且含义明确（永久保留），上界只为挡住手滑输入的"一万年"
+        if self.audit.retention_days > 3650 {
+            return Err(AppError::BadRequest(
+                "审计保留天数至多为 3650（0 表示永久保留）".into(),
+            ));
+        }
         Ok(())
     }
 
@@ -147,6 +163,7 @@ mod tests {
 site: { name: "rtemp 后台管理", short_name: "rtemp" }
 pagination: { default_size: 20, max_size: 100 }
 password: { min_len: 6, max_len: 64 }
+audit: { retention_days: 0 }
 "#,
         )
         .unwrap()
@@ -187,6 +204,30 @@ password: { min_len: 6, max_len: 64 }
         assert!(c.validate().is_err());
         c = sample();
         c.password.min_len = 70;
+        assert!(c.validate().is_err());
+    }
+
+    /// load() 用 sections() 的键去映射库里的行，键名必须与结构体字段同名；
+    /// 两处任一改名而另一处没跟上，配置行就会静默失效（audit 保留期踩过一次）
+    #[test]
+    fn section_keys_match_struct_fields() {
+        let c = sample();
+        let obj = serde_json::to_value(&c).expect("serialize");
+        let mut keys: Vec<String> = c.sections().iter().map(|(k, _)| (*k).to_string()).collect();
+        let mut fields: Vec<String> = obj.as_object().expect("object").keys().cloned().collect();
+        keys.sort();
+        fields.sort();
+        assert_eq!(keys, fields);
+    }
+
+    /// 审计保留期：0（永久）与正常天数都合法，越界拒绝
+    #[test]
+    fn audit_retention_bounds() {
+        let mut c = sample();
+        assert_eq!(c.audit.retention_days, 0, "出厂默认不清理");
+        c.audit.retention_days = 90;
+        assert!(c.validate().is_ok());
+        c.audit.retention_days = 3651;
         assert!(c.validate().is_err());
     }
 

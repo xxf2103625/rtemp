@@ -242,6 +242,13 @@ impl AuditStore for MemAuditStore {
             .collect();
         Ok((list, total))
     }
+
+    async fn purge_older_than(&self, cutoff: chrono::DateTime<chrono::Utc>) -> AppResult<u64> {
+        let mut v = self.entries.write().unwrap();
+        let before = v.len();
+        v.retain(|e| e.created_at >= cutoff);
+        Ok((before - v.len()) as u64)
+    }
 }
 
 #[cfg(test)]
@@ -249,6 +256,28 @@ mod tests {
     use super::*;
     // 运行期路径只用 hash_password_blocking（种子），async 版仅此处验证
     use crate::repo::hash_password;
+
+    #[tokio::test]
+    async fn audit_purge_older_than() {
+        let store = MemAuditStore::default();
+        let rec = |p: &str| AuditRecord {
+            actor_id: None,
+            actor_username: Some("admin".into()),
+            method: "PUT".into(),
+            path: p.into(),
+            status: 200,
+            latency_ms: 1,
+            ip: None,
+        };
+        store.record(rec("/auth/password")).await.unwrap();
+        let past = chrono::Utc::now() - chrono::TimeDelta::try_minutes(1).unwrap();
+        let future = chrono::Utc::now() + chrono::TimeDelta::try_minutes(1).unwrap();
+        // 未到期：一条不动
+        assert_eq!(store.purge_older_than(past).await.unwrap(), 0);
+        // 到期：删掉并从分页里消失
+        assert_eq!(store.purge_older_than(future).await.unwrap(), 1);
+        assert_eq!(store.page(1, 10).await.unwrap().1, 0);
+    }
 
     #[tokio::test]
     async fn hash_verify_roundtrip() {

@@ -166,7 +166,8 @@ interface UserRow {      // 列表行，比 UserMe 多 status/updated_at
 // data
 { "site": { "name": "rtemp 后台管理", "short_name": "rtemp" },
   "pagination": { "default_size": 20, "max_size": 100 },
-  "password": { "min_len": 6, "max_len": 64 } }
+  "password": { "min_len": 6, "max_len": 64 },
+  "audit": { "retention_days": 0 } }
 ```
 
 #### PUT /api/biz-config
@@ -174,8 +175,8 @@ interface UserRow {      // 列表行，比 UserMe 多 status/updated_at
 全量替换（整段读-改-写）。→ `data` 为新的生效值。
 
 - 请求体必须提供全部字段（缺字段/未知字段 → 400），无默认回落。
-- 服务端校验：`site.name` 1–64、`short_name` 1–32（均不含控制字符）；`pagination.default_size ≥ 1`、`default_size ≤ max_size ≤ 10000`；`1 ≤ password.min_len ≤ max_len ≤ 128`。失败 → 40000（首条中文描述，按字段名排序取首条，确定性）。
-- 成功即落库（`biz_config` 表，单事务写三行，记录 `updated_by`）并热生效，无需重启。DB 是业务配置唯一事实源，无 env 覆盖层；YAML 只供缺行时的默认值（[DB.md](DB.md) §4）。
+- 服务端校验：`site.name` 1–64、`short_name` 1–32（均不含控制字符）；`pagination.default_size ≥ 1`、`default_size ≤ max_size ≤ 10000`；`1 ≤ password.min_len ≤ max_len ≤ 128`；`audit.retention_days ≤ 3650`（`0` = 永久保留，不自动删）。失败 → 40000（首条中文描述，按字段名排序取首条，确定性）。
+- 成功即落库（`biz_config` 表，单事务写各 section 行，记录 `updated_by`）并热生效，无需重启。`audit.retention_days` 由后台清理任务每小时读一次，改完最长一小时后生效（[DB.md](DB.md) §9）。DB 是业务配置唯一事实源，无 env 覆盖层；YAML 只供缺行时的默认值（[DB.md](DB.md) §4）。
 
 ### 用户管理（admin+）
 

@@ -30,6 +30,7 @@ export interface BizConfig {
   site: { name: string; short_name: string };
   pagination: { default_size: number; max_size: number };
   password: { min_len: number; max_len: number };
+  audit: { retention_days: number }; // 0 = 永久保留
 }
 
 /** 列表行，比 UserMe 多 status/updated_at */

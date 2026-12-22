@@ -7,6 +7,7 @@ mod extract;
 mod rate;
 mod repo;
 mod respond;
+mod retain;
 mod state;
 
 use std::net::SocketAddr;
@@ -72,6 +73,9 @@ async fn main() {
         revocations,
     );
     tracing::info!(site = %state.biz.read().site.name, "business config loaded");
+
+    // 审计保留期清理（业务配置 audit.retention_days，0 = 永久保留，见 src/retain.rs）
+    retain::spawn(state.clone());
 
     let app = api::router(state.clone());
 

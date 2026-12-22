@@ -60,7 +60,7 @@ create table biz_config (
 
 - **加业务参数零迁移**：新 section = 新行（YAML 加段即自动补插）；section 内加字段 = JSON 新键，但**字段必须完整**（无 `serde(default)`，缺/多字段反序列化即报错）。字段演进后存量行缺新键 → 启动报错退出（错误信息带恢复指引），**删该行重启按 YAML 补插**——此时 UI 还起不来，"UI 重存一次"只适用于字段未变的场景。
 - `value` 存**全量 section**（读-改-写整段 upsert，单事务），不做键级 merge，避免部分写入的半套配置。
-- UI 编辑记录 `updated_by`，排查"谁改的"够用；完整审计另表规划，不混进配置表。外键 `on delete set null`（0002）：`save` 把三行 `updated_by` 全刷成操作人，若沿用 NO ACTION，删掉"最后编辑过配置的用户"必然 FK 违反 → 500 且永远删不掉。
+- UI 编辑记录 `updated_by`，排查"谁改的"够用；完整审计另表规划，不混进配置表。外键 `on delete set null`（0002）：`save` 把每个 section 行的 `updated_by` 全刷成操作人，若沿用 NO ACTION，删掉"最后编辑过配置的用户"必然 FK 违反 → 500 且永远删不掉。
 
 ## 4. 业务配置加载：DB 唯一事实源，YAML 只提供默认值
 
@@ -121,4 +121,5 @@ psql -d postgres -c "create role rtemp login password 'rtemp123' createdb" \
 - 记录点 `api/audit.rs::audit_layer`：响应返回后写一条，**失败请求也记**（审计看"谁试过什么"，不只成功）；写失败只 warn，绝不影响业务响应。
 - 层序：`audit_layer` 必须挂在 `auth_layer` 之内（读 `AuthUser` 扩展位）；对具体接口 `put(h).layer(audit_layer)` 天然满足（route 层比 nest 的 auth 更靠内）。
 - 模版默认给三个示例：`PUT /biz-config`、`DELETE /users/{id}`、`PUT /auth/password`；按需在 `api/mod.rs` 增删。
-- 查询 `GET /api/audit-logs`（admin+，倒序分页）。无自动清理，长期运行需自行归档。
+- 查询 `GET /api/audit-logs`（admin+，倒序分页）。
+- **保留期清理**（`src/retain.rs`）：保留天数是业务配置 `audit.retention_days`（超级管理员在「系统管理 → 业务配置」改，落 `biz_config` 表）。`0` = 永久保留（出厂默认，老库升级不会突然删历史）；`>0` 删 `now() - days` 之前的行。任务每小时 tick 一次并现读配置（改完不用重启，最长一小时生效），`tokio::interval` 首 tick 立即触发所以重启后马上清一次。分批删（每批 5000、单轮上限 100 万行）避免长事务持锁挡住新审计插入；清理幂等，进程中途被杀下次接着删。

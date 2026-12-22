@@ -208,4 +208,8 @@ pub trait AuditStore: Send + Sync {
 
     /// 倒序分页（最新在前）。
     async fn page(&self, page: u32, size: u32) -> AppResult<(Vec<AuditEntry>, u64)>;
+
+    /// 删除 `cutoff` 之前的行，返回删除条数（审计保留期清理，见 src/retain.rs）。
+    /// `retention_days = 0`（永久保留）由调用方拦下，不会以"极大 cutoff"的形式传进来。
+    async fn purge_older_than(&self, cutoff: chrono::DateTime<chrono::Utc>) -> AppResult<u64>;
 }

@@ -138,6 +138,16 @@ export default function BizConfigPage() {
           <InputNumber min={1} max={128} style={{ width: 200 }} />
         </Form.Item>
 
+        <Typography.Title level={5}>审计日志</Typography.Title>
+        <Form.Item
+          name={["audit", "retention_days"]}
+          label="保留天数"
+          extra="超过天数的审计记录由后台任务自动删除（每小时一批）。0 = 永久保留，不自动删。"
+          rules={[{ required: true, message: "必填" }]}
+        >
+          <InputNumber min={0} max={3650} style={{ width: 200 }} addonAfter="天" />
+        </Form.Item>
+
         <Button type="primary" htmlType="submit" loading={saveMutation.isPending}>
           保存
         </Button>

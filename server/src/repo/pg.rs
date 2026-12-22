@@ -278,24 +278,34 @@ impl BizStore for PgBizStore {
         let rows = sqlx::query("select key, value from biz_config")
             .fetch_all(&self.pool)
             .await?;
-        let mut cfg = defaults.clone();
+        // section 名单只有 sections() 一个来源：先铺 YAML 默认值，再用库里的行覆盖。
+        // 这里曾手写第二份 match 名单，新增 section 时漏加分支就会被当"未知键"忽略，
+        // audit 保留期失效过一次——所以键与结构体字段名一一对应，不再重复列举。
+        let mut obj = serde_json::Map::new();
+        for (key, value) in defaults.sections() {
+            obj.insert(key.to_string(), value);
+        }
+        let mut from_db: Vec<String> = Vec::new();
         for row in &rows {
             let key: String = row.try_get("key")?;
             let value: serde_json::Value = row.try_get("value")?;
-            let bad = |e: serde_json::Error| {
-                AppError::Internal(anyhow::anyhow!(
-                    "业务配置 {key} 行无效: {e}；若因字段演进（新版本加了字段），\
-                     删除该行后重启将按 YAML 默认值补插（docs/DB.md §4）"
-                ))
-            };
-            match key.as_str() {
-                "site" => cfg.site = serde_json::from_value(value).map_err(bad)?,
-                "pagination" => cfg.pagination = serde_json::from_value(value).map_err(bad)?,
-                "password" => cfg.password = serde_json::from_value(value).map_err(bad)?,
+            match obj.get_mut(&key) {
+                Some(slot) => {
+                    *slot = value;
+                    from_db.push(key);
+                }
                 // 高版本新增 section 回滚后残留：忽略不炸启动
-                other => tracing::warn!(key = other, "忽略未知业务配置行"),
+                None => tracing::warn!(key = %key, "忽略未知业务配置行"),
             }
         }
+        let cfg: BizConfig =
+            serde_json::from_value(serde_json::Value::Object(obj)).map_err(|e| {
+                AppError::Internal(anyhow::anyhow!(
+                    "业务配置无效: {e}（库内行: {}）；若因字段演进（新版本加了字段），\
+                     删除对应 biz_config 行后重启将按 YAML 默认值补插（docs/DB.md §4）",
+                    from_db.join(", ")
+                ))
+            })?;
         // 存量行整体再过一遍业务校验（手工 SQL 改坏的库启动即红，不带病服务）
         cfg.validate()
             .map_err(|e| AppError::Internal(anyhow::anyhow!("存量业务配置未通过校验: {e}")))?;
@@ -303,7 +313,7 @@ impl BizStore for PgBizStore {
     }
 
     async fn save(&self, cfg: &BizConfig, by: Uuid) -> AppResult<()> {
-        // 单事务：三行要么全换要么全不动，杜绝"半套配置"落库（docs/DB.md §3）
+        // 单事务：所有 section 行要么全换要么全不动，杜绝"半套配置"落库（docs/DB.md §3）
         let mut tx = self.pool.begin().await?;
         for (key, value) in cfg.sections() {
             sqlx::query(
@@ -382,6 +392,32 @@ impl AuditStore for PgAuditStore {
             .collect::<AppResult<Vec<_>>>()?;
         Ok((list, total as u64))
     }
+
+    /// 分批删（每批 5000 行）：一次删掉几百万行会长时间持锁并留下等量死元组，
+    /// 期间新审计插不进去。单轮最多 200 批（100 万行），剩下的下一小时接着删。
+    async fn purge_older_than(&self, cutoff: chrono::DateTime<chrono::Utc>) -> AppResult<u64> {
+        const BATCH: i64 = 5_000;
+        const MAX_ROUNDS: u32 = 200;
+        let mut total = 0u64;
+        for _ in 0..MAX_ROUNDS {
+            let n = sqlx::query(
+                "delete from audit_log where id in (\
+                   select id from audit_log where created_at < $1 \
+                   order by created_at, id limit $2\
+                 )",
+            )
+            .bind(cutoff)
+            .bind(BATCH)
+            .execute(&self.pool)
+            .await?
+            .rows_affected() as u64;
+            total += n;
+            if n < BATCH as u64 {
+                break;
+            }
+        }
+        Ok(total)
+    }
 }
 
 #[cfg(test)]
@@ -437,6 +473,54 @@ mod pg_tests {
             .unwrap();
     }
 
+    /// 保留期清理：只删 cutoff 之前的行、条数准确、重复调用幂等
+    /// （分批 delete 的 SQL 正确性只有真库能验，内存版验的是同一套语义）
+    #[tokio::test]
+    #[ignore]
+    async fn audit_purge_older_than() {
+        let pool = test_pool().await;
+        let store = PgAuditStore::new(pool.clone());
+        sqlx::query("delete from audit_log")
+            .execute(&pool)
+            .await
+            .unwrap();
+        for i in 0..3i64 {
+            store
+                .record(AuditRecord {
+                    actor_id: None,
+                    actor_username: Some("admin".into()),
+                    method: "PUT".into(),
+                    path: format!("/p{i}"),
+                    status: 200,
+                    latency_ms: 1,
+                    ip: None,
+                })
+                .await
+                .unwrap();
+        }
+        // 两条挪到 10 天前，一条保持"刚刚"
+        sqlx::query(
+            "update audit_log set created_at = now() - interval '10 days' where path <> '/p2'",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let cutoff = chrono::Utc::now() - chrono::TimeDelta::try_days(5).unwrap();
+        assert_eq!(store.purge_older_than(cutoff).await.unwrap(), 2);
+        let (list, total) = store.page(1, 10).await.unwrap();
+        assert_eq!(total, 1);
+        assert_eq!(list[0].path, "/p2", "未到期的一条必须留下");
+        assert_eq!(
+            store.purge_older_than(cutoff).await.unwrap(),
+            0,
+            "再清一次无可删"
+        );
+        sqlx::query("delete from audit_log")
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+
     /// 0002 回归：删掉"最后编辑业务配置的用户"必须成功，引用行 updated_by 置空
     /// （旧 NO ACTION 约束下该删除必然 FK 违反 → HTTP 500，用户永远删不掉）
     #[tokio::test]
@@ -459,7 +543,11 @@ mod pg_tests {
             .fetch_one(&pool)
             .await
             .unwrap();
-        assert_eq!(refs, 3, "save 应把三行 updated_by 都指向探针账号");
+        assert_eq!(
+            refs,
+            defaults.sections().len() as i64,
+            "save 应把每个 section 行的 updated_by 都指向探针账号"
+        );
 
         assert!(repo.remove(id).await.unwrap(), "被引用用户必须可删除");
         let left: i64 = sqlx::query_scalar("select count(*) from biz_config where updated_by = $1")
@@ -575,7 +663,11 @@ mod pg_tests {
             .fetch_one(&pool)
             .await
             .unwrap();
-        assert_eq!(seeded, 3, "补插必须写回三行");
+        assert_eq!(
+            seeded,
+            defaults.sections().len() as i64,
+            "补插必须写回全部 section 行"
+        );
 
         // updated_by 有 FK：必须用真实用户 id
         let admin_id: Uuid = sqlx::query_scalar("select id from users where username = 'admin'")

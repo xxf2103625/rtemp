@@ -171,6 +171,10 @@ mod tests {
         assert_eq!(biz.site.name, "rtemp 后台管理");
         assert_eq!(biz.pagination.default_size, 20);
         assert_eq!(biz.password.max_len, 64);
+        assert_eq!(
+            biz.audit.retention_days, 0,
+            "出厂默认永久保留，升级不自动删历史"
+        );
     }
 
     #[test]

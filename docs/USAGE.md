@@ -110,6 +110,7 @@ rtemp/
 | `site` | `name` / `short_name` | `rtemp 后台管理` / `rtemp` | 1–64 / 1–32 字符（`name` 即 `/api/health` 的 name） |
 | `pagination` | `default_size` / `max_size` | 20 / 100 | ≥1；`max_size ≥ default_size`（列表 size 缺省/钳制值） |
 | `password` | `min_len` / `max_len` | 6 / 64 | 1 ≤ min ≤ max ≤ 128，按字符计（中文=1，三条改密路径统一走 `biz.check_password`） |
+| `audit` | `retention_days` | 0（永久保留） | 0 ~ 3650；>0 时后台任务每小时删掉更早的审计行（[DB.md](DB.md) §9）。改完不用重启，最长一小时后生效 |
 
 新增业务参数：`BizConfig` 结构体加 section/字段 + YAML `biz` 段同步给默认值，handler 经 `state.biz` 读取。字段必须完整：YAML / 表行缺字段或多字段都直接报错（`deny_unknown_fields`，无静默回落）——已有库加字段后删行重启补插，或 UI 重存一次。
 
