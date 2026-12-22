@@ -126,20 +126,24 @@ rtemp/
 
 | 接口 | 要求 | 说明 |
 | --- | --- | --- |
-| `/api/health`、`POST /api/auth/login` | 公开 | |
-| `/api/auth/me`、`logout`、`PUT /auth/password`、`/api/roles`、`/api/dashboard/summary` | 任意登录态 | |
+| `/api/health`、`/api/site`、`POST /api/auth/login` | 公开 | |
+| `/api/auth/me`、`logout`、`PUT /auth/password`、`PUT /auth/profile`、`GET /auth/policy`、`/api/roles`、`/api/dashboard/summary` | 任意登录态 | |
 | `/api/users` 全部 CRUD | admin+ | viewer 一律 403 |
 
 跨资源约束（handler 内判定，前端镜像同规则）：
 
-- 非 super_admin 对 super_admin 账号：列表不可见、单资源 404、变更操作 403。
+- 非 super_admin 对 super_admin 账号：列表不可见、单资源读与变更一律 404（不可见语义，不泄漏存在性）。
 - 不能修改自己的角色（防自锁）、不能删除自己。
-- 授权不能超出自身角色等级；非 super 不能创建/授予 super_admin。
+- 授权不能超出自身角色等级；非 super 不能创建/授予 super_admin（→ 403）。
 - 重置他人密码：他人且角色不低于自己 → 403（super_admin 除外）。
+
+### 个人中心（任意登录态）
+
+右上角用户名 → 个人中心（`/profile`）：自助改**昵称**与**头像**。头像无上传，只能从内置头像集（12 张）中选一个或清除；可选值由后端下发（`GET /api/auth/policy` 的 `avatars`），保存后 header 即时更新。用户名与角色只读（角色由管理员在用户管理里改）。
 
 ### 修改密码
 
-右上角用户名 → 修改密码 → 输入两次新密码。成功后**强制退出，用新密码重新登录**（旧 token 无法撤销，自然过期）。
+右上角用户名 → 修改密码 → 输入**旧密码** + 新密码两次。旧密码错误 → 40000（防一次 token 泄漏即静默改密）。成功后**强制退出，用新密码重新登录**（旧 token 无法撤销，自然过期）。
 
 ### 业务配置（admin+）
 
