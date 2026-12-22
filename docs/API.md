@@ -52,7 +52,7 @@ interface UserMe {
   id: string;            // uuid
   username: string;
   nickname: string;
-  avatar: string | null; // 同源路径 /avatars/xxx.jpg（内置头像集，见 DB.md §5）
+  avatar: string | null; // 同源路径 /avatars/xxx.svg（内置卡通头像集，见 DB.md §5）
   roles: RoleCode[];
   created_at: string;    // RFC3339
 }
@@ -122,14 +122,14 @@ interface UserRow {      // 列表行，比 UserMe 多 status/updated_at
 #### GET /api/auth/policy
 
 登录后可编辑项镜像（任意登录态）：密码策略、分页默认值、可选头像集。前端表单/选择器据此渲染，不再硬编码。
-→ `data: { "password": { "min_len": 6, "max_len": 64 }, "pagination": { "default_size": 20, "max_size": 100 }, "avatars": ["/avatars/a01.jpg", …] }`
+→ `data: { "password": { "min_len": 6, "max_len": 64 }, "pagination": { "default_size": 20, "max_size": 100 }, "avatars": ["/avatars/a01.svg", …] }`
 
 #### PUT /api/auth/profile
 
 本人自助改资料（个人中心），id 取自 token，任意登录态可用。只改昵称与头像，**不碰角色/状态**。
 
 ```json
-{ "nickname": "小艾", "avatar": "/avatars/a03.jpg" }
+{ "nickname": "小艾", "avatar": "/avatars/a03.svg" }
 ```
 
 - `nickname` 1–32 位；`avatar` 可为 `null`（清除）或内置头像集内的同源路径，越界 → 40000 `头像不在可选范围内`（无上传，可选值见 `GET /api/auth/policy` 的 `avatars`）。

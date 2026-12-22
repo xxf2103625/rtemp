@@ -62,21 +62,22 @@ pub fn hash_password(password: &str) -> String {
 /// 抹平"用户名不存在直接返回"的时间侧信道，见 verify_login 两实现。
 pub(crate) const DUMMY_HASH: &str = "$argon2id$v=19$m=19456,t=2,p=1$mzGKTiy7VP/SeoYIRsnqmg$RRBzgcIUcioTQ1sfdXFBp/z+uKqAZKFb8QwJH/qcoJw";
 
-/// 内置头像：web/public/avatars（vite 拷进 dist、由 Rust 静态托管），
-/// 同源路径满足 CSP `img-src 'self'`（外链头像会被 CSP 挡）。种子/新建随机分配。
+/// 内置头像：卡通动物/风景/元素（Twemoji SVG，非真人），web/public/avatars
+/// （vite 拷进 dist、由 Rust 静态托管），同源路径满足 CSP `img-src 'self'`
+/// （外链头像会被 CSP 挡）。种子/新建随机分配。
 pub(crate) const AVATARS: &[&str] = &[
-    "/avatars/a01.jpg",
-    "/avatars/a02.jpg",
-    "/avatars/a03.jpg",
-    "/avatars/a04.jpg",
-    "/avatars/a05.jpg",
-    "/avatars/a06.jpg",
-    "/avatars/a07.jpg",
-    "/avatars/a08.jpg",
-    "/avatars/a09.jpg",
-    "/avatars/a10.jpg",
-    "/avatars/a11.jpg",
-    "/avatars/a12.jpg",
+    "/avatars/a01.svg",
+    "/avatars/a02.svg",
+    "/avatars/a03.svg",
+    "/avatars/a04.svg",
+    "/avatars/a05.svg",
+    "/avatars/a06.svg",
+    "/avatars/a07.svg",
+    "/avatars/a08.svg",
+    "/avatars/a09.svg",
+    "/avatars/a10.svg",
+    "/avatars/a11.svg",
+    "/avatars/a12.svg",
 ];
 
 /// 从 AVATARS 随机取一（uuid 字节取模，免为此引 rand crate）

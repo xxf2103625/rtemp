@@ -139,7 +139,7 @@ rtemp/
 
 ### 个人中心（任意登录态）
 
-右上角用户名 → 个人中心（`/profile`）：自助改**昵称**与**头像**。头像无上传，只能从内置头像集（12 张）中选一个或清除；可选值由后端下发（`GET /api/auth/policy` 的 `avatars`），保存后 header 即时更新。用户名与角色只读（角色由管理员在用户管理里改）。
+右上角用户名 → 个人中心（`/profile`）：自助改**昵称**与**头像**。头像无上传，只能从内置卡通头像集（12 个动物/风景/元素，非真人）中选一个或清除；可选值由后端下发（`GET /api/auth/policy` 的 `avatars`），保存后 header 即时更新。用户名与角色只读（角色由管理员在用户管理里改）。
 
 ### 修改密码
 
@@ -202,9 +202,11 @@ RTP_JWT_SECRET=<强随机> ./target/release/rtemp-server
 ## 7. 测试
 
 ```bash
-cd server && cargo test     # 权限抽象单测（role serde / allows 边界 / 哈希往返）
-cd server && cargo clippy   # lint
-cd web && pnpm build        # tsc 类型检查 + 构建，等价前端 CI 检查
+cd server && cargo test            # 后端单测 + HTTP 层测试
+cd server && cargo test -- --ignored --test-threads=1   # PG 集成测试（需 RTP_TEST_DATABASE_URL）
+cd server && cargo clippy          # lint
+cd web && pnpm test                # 前端单测（vitest：role 逻辑 + http 信封拦截器）
+cd web && pnpm build               # tsc 类型检查 + 构建
 ```
 
 ## 8. 常见问题

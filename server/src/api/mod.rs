@@ -497,15 +497,15 @@ mod http_tests {
         assert_eq!(json["msg"], "头像不在可选范围内");
 
         // 合法：昵称 + 内置头像 → 返回最新 UserMe
-        let (status, json) = body_json(&app, put(r#"{"nickname":"改名","avatar":"/avatars/a03.jpg"}"#)).await;
+        let (status, json) = body_json(&app, put(r#"{"nickname":"改名","avatar":"/avatars/a03.svg"}"#)).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(json["data"]["nickname"], "改名");
-        assert_eq!(json["data"]["avatar"], "/avatars/a03.jpg");
+        assert_eq!(json["data"]["avatar"], "/avatars/a03.svg");
 
         // 落库；角色/状态不被自助接口改动
         let rec = state.users.find_by_username("viewer").await.unwrap().unwrap();
         assert_eq!(rec.nickname, "改名");
-        assert_eq!(rec.avatar.as_deref(), Some("/avatars/a03.jpg"));
+        assert_eq!(rec.avatar.as_deref(), Some("/avatars/a03.svg"));
         assert_eq!(rec.roles, vec![Role::Viewer]);
     }
 }
