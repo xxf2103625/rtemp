@@ -52,7 +52,7 @@ jobs:
         run: cargo test -- --ignored --test-threads=1
 
   frontend:
-    name: Frontend (tsc / vite build)
+    name: Frontend (vitest / tsc / vite build)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -68,5 +68,7 @@ jobs:
           cache-dependency-path: web/pnpm-lock.yaml
       - name: install
         run: pnpm install --frozen-lockfile
+      - name: test
+        run: pnpm test
       - name: build
         run: pnpm build

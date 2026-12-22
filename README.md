@@ -39,6 +39,7 @@ RTP_JWT_SECRET=<强随机> ./target/release/rtemp-server  # 自动托管 ../web/
 ## 测试
 
 ```bash
-cd server && cargo test    # 权限抽象单测
+cd server && cargo test    # 后端单测 + HTTP 层测试（PG 集成测试见 docs/USAGE.md）
+cd web && pnpm test        # 前端单测（vitest：role 逻辑 + http 信封拦截器）
 cd web && pnpm build       # tsc 类型检查 + vite 构建
 ```
