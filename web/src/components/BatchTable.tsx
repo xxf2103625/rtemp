@@ -83,7 +83,15 @@ export default function BatchTable<T extends object>({
 
   const selected = data.filter((r) => keys.includes(keyOf(r)));
 
-  if (!batchActions?.length) return <Table<T> {...table} />;
+  /**
+   * 窄屏兜底：列宽合计超过视口时，antd 默认把超出部分裁掉又不可横向滚动，手机上
+   * 根本够不到最后的操作列（实测 390px 下用户管理页被裁掉 331px）。给 max-content
+   * 的横向滚动，等价于 AdminLTE 的 `.table-responsive`；桌面 max-content ≤ 容器，
+   * 不产生滚动条。页面自己传了 scroll 就听页面的。
+   */
+  const scroll = table.scroll ?? { x: "max-content" as const };
+
+  if (!batchActions?.length) return <Table<T> {...table} scroll={scroll} />;
 
   const exec = async (action: BatchAction<T>) => {
     // 确认弹层是非受控的：弹层停留期间数据刷新会把 keys 清空，但弹层不会自己关，
@@ -144,6 +152,7 @@ export default function BatchTable<T extends object>({
       </Space>
       <Table<T>
         {...table}
+        scroll={scroll}
         rowSelection={{
           selectedRowKeys: keys,
           onChange: (next) => setKeys(next),

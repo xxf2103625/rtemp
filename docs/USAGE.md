@@ -246,6 +246,19 @@ rtemp/
 
 对比度与明度层级不是口头承诺：`web/src/styles/theme.test.ts` 逐条断言（圆角两模式一致、语义实心值两模式一致、Alert 底色与种子同色相且彩度按底<边<图标递增、78 个标签组合的字压底 ≥4.8:1、暗色文字档压容器 ≥4.5:1、次要文字三档的不透明度），浏览器实测六个页面 124 个文字节点，暗色最低 4.56:1、亮色最低 4.5:1（禁用态除外）。侧栏标题色在 `BasicLayout` 里自己给死——侧栏恒为深色，亮色模式下继承来的是深色正文色，不给就看不见。
 
+### 响应式布局与移动端导航
+
+断点照抄 AdminLTE 4 的出厂设置（官方 demo 是 `<body class="layout-fixed sidebar-expand-lg">`），992px（Bootstrap 的 `lg`）是分水岭，实现在 `router/BasicLayout.tsx`：
+
+| 视口 | 导航形态 |
+| --- | --- |
+| ≥ 992px | 侧栏常驻 250px（AdminLTE 的 `--lte-sidebar-width`）；顶栏汉堡把它折叠成 74px 图标条（它的 `sidebar-mini`，4.6rem）。antd 自带的那条底部触发条去掉了，开关只留顶栏一个 |
+| < 992px | 侧栏整体离屏，汉堡把它拉成 250px 的离屏抽屉；遮罩 `rgba(0,0,0,.2)`（与 AdminLTE `.sidebar-overlay` 同值）一点即关，换页或窗口拉回宽屏也自动收起 |
+
+顶栏自己始终展开（AdminLTE 是 `navbar-expand`，不做折叠汉堡），窄屏只按断点隐藏次要内容：昵称隐掉只留头像（等价 `d-none d-md-block`），内容边距 24 → 12。抽屉底色走 `styles/theme.ts` 新导出的 `siderBg()`，和常驻侧栏同一份 navy，不会差一档。
+
+表格另有一处窄屏兜底：`components/BatchTable.tsx` 默认给 `scroll={{ x: "max-content" }}`（等价 AdminLTE 的 `.table-responsive`）。不兜的话 390px 下用户管理页有 331px 列宽被裁掉又不可横向滚动，最后的操作列根本够不到；页面自己传了 `scroll` 就以页面为准。
+
 ## 5. 开发指南
 
 ### 加页面（前端）

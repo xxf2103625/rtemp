@@ -232,6 +232,14 @@ function presetTagTokens(dark: boolean) {
   return patch as NonNullable<NonNullable<ThemeConfig["components"]>["Tag"]>;
 }
 
+/**
+ * 侧栏底色：两个模式都是 navy（AdminLTE 的 semi-dark skin：深色侧栏 + 浅色头部）。
+ * 窄屏那个离屏导航抽屉复用同一份，免得抽屉和常驻侧栏差出一档颜色。
+ */
+export function siderBg(mode: ThemeMode) {
+  return mode === "dark" ? lte.siderDark : lte.siderLight;
+}
+
 export function adminlteTheme(mode: ThemeMode): ThemeConfig {
   const dark = mode === "dark";
   const tint = alertTint[mode];
@@ -285,7 +293,7 @@ export function adminlteTheme(mode: ThemeMode): ThemeConfig {
     },
     components: {
       Layout: {
-        siderBg: dark ? lte.siderDark : lte.siderLight,
+        siderBg: siderBg(mode),
         headerBg: dark ? "#212529" : "#ffffff",
         bodyBg: dark ? "#16191d" : lte.lightLayout,
         triggerBg: dark ? "#111b2e" : "#16233c",
