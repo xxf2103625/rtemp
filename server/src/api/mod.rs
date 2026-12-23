@@ -710,9 +710,12 @@ mod http_tests {
         assert_eq!(json["code"], 40100);
     }
 
-    /// 登录限流：同 IP 第 11 次 → 42900，按 IP 隔离。
-    /// 用**正确口令**打：限流看的是尝试次数（中间件在验密之前），而正确口令每次都把
-    /// `LoginLockout` 清零，于是不与"连错 5 次锁定"那条阈值互相干扰
+    /// 登录限流：同一客户端第 11 次 → 42900，按客户端隔离。
+    ///
+    /// 请求体是**截断的 JSON**：限流中间件在验密之前跑，所以计数与口令无关，
+    /// 而这样一次尝试不付 argon2（~250ms）。用真口令打满 11 次要花 ~3s 纯哈希，
+    /// 机器满载时能拖过 60 秒窗口——最早那几次滑出去，第 11 次就不限流了，
+    /// 测试变成随机翻脸。窗口本身由 `rate::tests` 用注入的时间戳钉死
     #[tokio::test]
     async fn login_rate_limit_per_ip() {
         let (app, _) = app().await;
@@ -724,19 +727,19 @@ mod http_tests {
                 .extension(axum::extract::connect_info::ConnectInfo(
                     format!("{ip}:1").parse::<std::net::SocketAddr>().unwrap(),
                 ))
-                .body(Body::from(r#"{"username":"admin","password":"admin123"}"#))
+                .body(Body::from(r#"{"username":"admin""#))
                 .unwrap()
         };
         for i in 0..10 {
             let (status, json) = body_json(&app, login("9.9.9.9")).await;
-            assert_eq!(status, StatusCode::OK, "第 {i} 次还没到限流阈值");
-            assert_eq!(json["code"], 0);
+            assert_eq!(status, StatusCode::BAD_REQUEST, "第 {i} 次还没到限流阈值");
+            assert_eq!(json["code"], 40000);
         }
         let (status, json) = body_json(&app, login("9.9.9.9")).await;
-        assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "第 11 次必须限流");
         assert_eq!(json["code"], 42900);
         let (status, _) = body_json(&app, login("9.9.9.8")).await;
-        assert_eq!(status, StatusCode::OK, "限流必须按 IP 隔离");
+        assert_eq!(status, StatusCode::BAD_REQUEST, "限流必须按客户端隔离");
     }
 
     /// 口令失败锁定（`src/rate.rs::LoginLockout`）：第 5 次失败 → 42900，
