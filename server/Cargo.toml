@@ -33,3 +33,14 @@ mimalloc = "0.1.52"
 
 [dev-dependencies]
 http-body-util = "0.1"
+
+# 部署用的 release 配置。lto=thin + codegen-units=1：跨 crate 内联，axum 这种
+# "每请求走一串小函数"的负载受益明显；full LTO 链接要几分钟，模板迭代不值。
+# strip=true：不带符号表，二进制小好几倍——线上排障靠日志里的 rid，不靠 backtrace，
+# 真要符号就用 debug 构建或 `--profile` 自己复制一份。
+# 故意**不开** panic = "abort"：axum 靠 tokio 的 task 边界吞掉单次请求的 panic，
+# abort 会让一个 handler panic 直接带走整个进程（连接全断），模板不该给这个默认值。
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
