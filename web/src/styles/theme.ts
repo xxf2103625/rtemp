@@ -1,5 +1,5 @@
 import { theme as antdTheme, type ThemeConfig } from "antd";
-import type { ThemeMode } from "../store/theme";
+import type { ResolvedMode } from "../store/theme";
 
 /**
  * 配色取自 AdminLTE 4 的扩展色板（https://adminlte.io/themes/v4/docs/colors.html）：
@@ -238,7 +238,7 @@ function presetTagTokens(dark: boolean) {
  * 侧栏底色：两个模式都是 navy（AdminLTE 的 semi-dark skin：深色侧栏 + 浅色头部）。
  * 窄屏那个离屏导航抽屉复用同一份，免得抽屉和常驻侧栏差出一档颜色。
  */
-export function siderBg(mode: ThemeMode) {
+export function siderBg(mode: ResolvedMode) {
   return mode === "dark" ? lte.siderDark : lte.siderLight;
 }
 
@@ -247,11 +247,11 @@ export function siderBg(mode: ThemeMode) {
  * 所以顶栏要是不透明，页面滚过去时不会从底下透上来；这里把值给出去，BasicLayout 的
  * sticky 顶栏直接用它。
  */
-export function headerBg(mode: ThemeMode) {
+export function headerBg(mode: ResolvedMode) {
   return mode === "dark" ? "#212529" : "#ffffff";
 }
 
-export function adminlteTheme(mode: ThemeMode): ThemeConfig {
+export function adminlteTheme(mode: ResolvedMode): ThemeConfig {
   const dark = mode === "dark";
   const tint = alertTint[mode];
   return {

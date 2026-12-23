@@ -1,5 +1,5 @@
 import { Area, Column, Line, Pie } from "@ant-design/charts";
-import { useTheme } from "../../src/store/theme";
+import { useResolvedTheme } from "../../src/store/theme";
 import { Demo, PreviewPage } from "./Kit";
 
 const visits = [
@@ -26,7 +26,7 @@ const pie = [
 
 /** 图表：@ant-design/charts（G2 v5）的基础几类 */
 export default function Charts() {
-  const mode = useTheme((s) => s.mode);
+  const mode = useResolvedTheme();
   // G2 v5 的暗色主题名。不传的话暗色下坐标轴/图例仍是深色文字，等于看不见
   const theme = mode === "dark" ? "classicDark" : "classic";
 

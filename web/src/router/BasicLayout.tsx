@@ -30,7 +30,7 @@ import ThemeToggle from "../components/ThemeToggle";
 import { useAtLeast } from "../hooks/useAtLeast";
 import { headerBg, siderBg } from "../styles/theme";
 import { logout, useAuth } from "../store/auth";
-import { useTheme } from "../store/theme";
+import { useResolvedTheme } from "../store/theme";
 import { previewMenu } from "../../dev/preview";
 
 const { Header, Sider, Content } = Layout;
@@ -54,7 +54,7 @@ export default function BasicLayout() {
   const user = useAuth((s) => s.user);
   const navigate = useNavigate();
   const location = useLocation();
-  const mode = useTheme((s) => s.mode);
+  const mode = useResolvedTheme();
   // 侧栏两个模式下都是深色（AdminLTE 的 semi-dark skin：深色侧栏 + 浅色头部），
   // 配色在 styles/theme.ts 的 Layout.siderBg / Menu.dark* 里
   const [pwdOpen, setPwdOpen] = useState(false);

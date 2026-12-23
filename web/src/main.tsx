@@ -8,7 +8,7 @@ import dayjs from "dayjs";
 import "dayjs/locale/zh-cn";
 import { router } from "./router";
 import { MessageBridge } from "./MessageBridge";
-import { useTheme } from "./store/theme";
+import { useResolvedTheme } from "./store/theme";
 import { adminlteTheme } from "./styles/theme";
 import "./styles/global.css";
 
@@ -31,7 +31,8 @@ function Bridge() {
 }
 
 function ThemedApp() {
-  const mode = useTheme((s) => s.mode);
+  // 生效档（跟随系统时跟着 OS 走）；首帧的 data-theme 由 index.html 的内联脚本提前挂好
+  const mode = useResolvedTheme();
 
   // 装饰层（渐变等 CSS）按 data-theme 切换
   useEffect(() => {

@@ -243,6 +243,10 @@ async fn request_id_span(req: Request, next: axum::middleware::Next) -> Response
 
 /// 基础安全头。CSP 的 style-src 'unsafe-inline' 是 antd css-in-js 的硬需求；
 /// token 走 localStorage + Bearer（无 cookie），frame-ancestors 'self' 挡点击劫持。
+///
+/// `script-src 'self'` 故意不给 'unsafe-inline'：代价是 `index.html` 里写不了内联脚本
+/// （被拦是静默的，页面照常渲染），主题首帧那段因此是 `web/public/theme-boot.js` 这个同源文件。
+/// 想改回内联就得连 nonce 一起改（服务端每次注入），别顺手加 'unsafe-inline'。
 async fn security_headers(req: Request, next: axum::middleware::Next) -> Response {
     let mut res = next.run(req).await;
     let h = res.headers_mut();
