@@ -298,12 +298,13 @@ interface UserRow {      // 列表行，比 UserMe 多 status/updated_at
   "path": "/biz-config",            // 路由路径（不含 /api 挂载前缀）
   "status": 200,                     // HTTP 状态码
   "latency_ms": 12,
-  "ip": "127.0.0.1 | null"
+  "ip": "203.0.113.9 | null"     // 客户端地址：反代后面是 XFF 里解析出来的那个，不是代理
 }
 ```
 
 - **opt-in**：只有后端显式挂了 `audit_layer` 的接口才记录（默认三个示例见 [DB.md](DB.md) §9），非全局拦截。
 - 失败的请求也记录（审计关注"谁试过什么"，不只成功）。
+- `ip` 取解析后的**客户端**地址：只有 TCP 对端在 `runtime.trusted_proxies` 里才读 `X-Forwarded-For`（取值规则见 `src/client_ip.rs`、USAGE §3.1）。反代部署没配这张表时，这里记的是代理 IP。
 
 ## 前端行为约定
 

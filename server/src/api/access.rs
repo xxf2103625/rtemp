@@ -12,14 +12,13 @@
 //!
 //! 量级：一条约 130 B，100 rps ≈ 1.9 GB/天，所以轮转/保留沿用主日志的
 //! `file_rotate` / `file_keep_days`，高流量部署可以直接关掉（docs/USAGE.md §3.2、§6）。
-
-use std::net::SocketAddr;
+//!
+//! `ip` 取 `ClientIp`（反代后是 XFF 里的真客户端，见 src/client_ip.rs），不是 TCP 对端。
 use std::time::Instant;
 
 use axum::body::HttpBody as _;
 use axum::extract::MatchedPath;
 use axum::extract::Request;
-use axum::extract::connect_info::ConnectInfo;
 use axum::middleware::Next;
 use axum::response::Response;
 
@@ -48,9 +47,11 @@ fn log_path(req: &Request) -> String {
 }
 
 fn client_ip(req: &Request) -> String {
+    // 由 client_ip::layer 解析好（反代信任表 + XFF）；拿不到对端就记 "-"
     req.extensions()
-        .get::<ConnectInfo<SocketAddr>>()
-        .map(|c| c.0.ip().to_string())
+        .get::<crate::client_ip::ClientIp>()
+        .and_then(|c| c.0)
+        .map(|ip| ip.to_string())
         .unwrap_or_else(|| "-".to_string())
 }
 

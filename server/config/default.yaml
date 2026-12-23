@@ -20,6 +20,17 @@ runtime:
   allow_dev_jwt_secret: false
   cors_origins:
     - http://localhost:5173
+  # 可信反向代理表（IP 或 CIDR）。只有 **TCP 对端本身在这张表里**，才去读它写来的
+  # X-Forwarded-For；对端不可信时那个头是客户端自己写的，整条忽略。
+  # 空表 = 谁都不信（默认），日志/限流/审计都用 TCP 对端地址，行为与"没这功能"一致。
+  # 反代部署必须配上代理的网段，否则全站共用一个 IP：某个人输错 5 次密码，
+  # 别人也会被 IP 维度的锁定挡住（正确密码仍放行），审计里也看不到真客户端。
+  #   同机 nginx           ["127.0.0.1"]
+  #   docker bridge 网络   ["172.17.0.0/16"]
+  #   k8s ingress          Pod 网段，如 ["10.42.0.0/16"]
+  # 取的是"从右往左第一个不在表里的地址"，不是最左那项（最左由客户端自己声明，可伪造）。
+  # 没有 XFF 时降级读 X-Real-IP，再降级用 TCP 对端。覆盖：RTP_TRUSTED_PROXIES=127.0.0.1,10.42.0.0/16
+  trusted_proxies: []
   static_dir: ../web/dist
   # 上传件（目前只有头像）落盘目录与单文件大小上限。启动即建目录，路径不可写立刻失败。
   # 经 /uploads/* 公开读（<img> 带不了 Authorization，UUID 文件名即不可枚举凭证）

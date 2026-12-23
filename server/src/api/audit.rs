@@ -4,10 +4,8 @@
 //! 在路由上给某个 MethodRouter 加 `.layer(audit_layer)` 即开启，去掉即关。
 //! 记录 操作人 / 方法 / 路径 / HTTP 状态 / 耗时 / IP，不缓冲请求体。
 
-use std::net::SocketAddr;
 use std::time::Instant;
 
-use axum::extract::connect_info::ConnectInfo;
 use axum::extract::{Request, State};
 use axum::middleware::Next;
 use axum::response::Response;
@@ -32,10 +30,13 @@ pub async fn audit_layer(State(state): State<AppState>, req: Request, next: Next
     let method = req.method().as_str().to_string();
     let path = req.uri().path().to_string();
     let actor = req.extensions().get::<AuthUser>().cloned();
+    // 记客户端而不是代理：反代后面 TCP 对端是代理地址，审计里看它没意义
+    // （信任表与取值规则见 src/client_ip.rs）
     let ip = req
         .extensions()
-        .get::<ConnectInfo<SocketAddr>>()
-        .map(|c| c.0.ip().to_string());
+        .get::<crate::client_ip::ClientIp>()
+        .and_then(|c| c.0)
+        .map(|ip| ip.to_string());
 
     let res = next.run(req).await;
 

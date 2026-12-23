@@ -21,6 +21,7 @@ use tower_http::services::{ServeDir, ServeFile};
 use tracing::Instrument;
 
 use crate::auth::{Role, guard};
+use crate::client_ip;
 use crate::error::AppError;
 use crate::state::AppState;
 
@@ -150,7 +151,7 @@ pub fn router(state: AppState) -> Router {
         tracing::warn!(dir = %state.config.static_dir, "static dir missing, serving API only");
         app.fallback(api_404_no_spa)
     };
-    // access log（`runtime.log.access`，默认关）：只在打开时挂这层，关掉时一个请求
+    // access log（`runtime.log.access`，默认开）：只在打开时挂这层，关掉时一个请求
     // 都不多走。位置选在 rid 各层**之内**（后面注册的层更靠外），响应回到这里时
     // `x-request-id` 已由 Propagate 写好，能一起记进这行；只记 /api/*，见 api/access.rs
     let app = if state.config.log.access {
@@ -158,6 +159,14 @@ pub fn router(state: AppState) -> Router {
     } else {
         app
     };
+    // 客户端 IP：反代后 TCP 对端是代理，按 `runtime.trusted_proxies` 决定要不要从
+    // X-Forwarded-For 取真客户端（src/client_ip.rs）。必须挂在 access / 审计 /
+    // 登录限流与锁定的**外层**（后注册的层更靠外），它们只读解析结果，
+    // 谁都不该自己去碰 ConnectInfo
+    let app = app.layer(axum::middleware::from_fn_with_state(
+        state.clone(),
+        client_ip::layer,
+    ));
     // API 与静态产物统一带安全响应头
     let app = app.layer(axum::middleware::from_fn(security_headers));
     // 压缩放最外层（静态产物 + JSON 都压）。前端已按路由分包，但分包只减少"下几个文件"，
@@ -334,7 +343,11 @@ mod http_tests {
 
     /// 内存仓储搭全量路由：钉死中间件层序、信封契约、跨资源约束（docs/AUTH.md §5）
     async fn app() -> (axum::Router, AppState) {
-        let (config, biz_defaults) = Config::load().unwrap();
+        let (mut config, biz_defaults) = Config::load().unwrap();
+        // 信任表塞一个回环段，让反代相关的 HTTP 测试能拿 127.0.0.1 当代理对端。
+        // 其余测试注入的是 9.9.x.x，不在这段里，行为与出厂默认（谁都不信）一致
+        config.trusted_proxies =
+            crate::client_ip::TrustedProxies::parse(&["127.0.0.0/8".to_string()]).unwrap();
         // access 层随出厂默认开着：下面每个 HTTP 测试都顺带跑一遍它
         // （oneshot 没有 ConnectInfo，正好钉住"取不到 ip 就记 -"这条降级路径不 panic）
         let users: std::sync::Arc<dyn UserRepo> = std::sync::Arc::new(MemUserStore::seed());
@@ -780,6 +793,72 @@ mod http_tests {
         // 换个用户名，不受这个用户名的锁牵连（9.9.8.5 自己只攒了 1 次）
         let (status, _) = body_json(&app, login("9.9.8.5", "viewer", "nope")).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "锁按维度隔离");
+    }
+
+    /// 反代后面限流/锁定必须跟着**客户端**走，不是代理的 IP：对端固定 127.0.0.1
+    /// （在测试的信任表里，见 `app()`），靠 XFF 区分客户端。
+    /// 顺带钉住 access log 记的 `ip` 也是解析后的客户端
+    #[tokio::test]
+    async fn login_lockout_follows_client_ip_behind_proxy() {
+        let (app, _) = app().await;
+        let cap = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        use tracing_subscriber::layer::SubscriberExt as _;
+        let dispatcher = tracing::Dispatch::new(
+            tracing_subscriber::registry::Registry::default().with(CaptureLayer(cap.clone())),
+        );
+        let _guard = tracing::dispatcher::set_default(&dispatcher);
+
+        let login_via = |peer: &'static str, xff: &str, user: &str| {
+            Request::builder()
+                .method("POST")
+                .uri("/api/auth/login")
+                .header("content-type", "application/json")
+                .header("x-forwarded-for", xff)
+                .extension(axum::extract::connect_info::ConnectInfo(
+                    peer.parse::<std::net::SocketAddr>().unwrap(),
+                ))
+                .body(Body::from(format!(
+                    r#"{{"username":"{user}","password":"nope"}}"#
+                )))
+                .unwrap()
+        };
+        // 同一个代理、同一个客户端连错 5 次 → 锁
+        for i in 1..5 {
+            let (status, json) =
+                body_json(&app, login_via("127.0.0.1:1", "203.0.113.9", "admin")).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "第 {i} 次不该锁");
+            assert_eq!(json["code"], 40000);
+        }
+        let (status, _) = body_json(&app, login_via("127.0.0.1:1", "203.0.113.9", "admin")).await;
+        assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "第 5 次必须锁上");
+        // 同一个代理后面的另一个客户端不该被牵连（按代理 IP 记账就会全中）
+        let (status, json) =
+            body_json(&app, login_via("127.0.0.1:1", "198.51.100.7", "viewer")).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "别的客户端不该吃别人的锁");
+        assert_eq!(json["code"], 40000);
+
+        // 对端不可信时 XFF 一律无视：伪造的头绕不开按对端记的锁。
+        // 每次换个干净用户名，证明拦住它的是**对端**维度而不是用户名维度
+        for i in 1..5 {
+            let (status, _) = body_json(&app, login_via("9.9.9.4:1", "1.1.1.1", "nobody")).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "第 {i} 次不该锁");
+        }
+        let (status, _) = body_json(&app, login_via("9.9.9.4:1", "2.2.2.2", "nobody2")).await;
+        assert_eq!(
+            status,
+            StatusCode::TOO_MANY_REQUESTS,
+            "对端不可信时换 XFF、换用户名都绕不开对端的锁"
+        );
+
+        let lines = cap.lock().unwrap();
+        assert!(
+            lines.iter().any(|l| l.contains("ip=203.0.113.9")),
+            "access log 的 ip 必须是解析后的客户端，不是代理：{lines:?}"
+        );
+        assert!(
+            !lines.iter().any(|l| l.contains("ip=127.0.0.1")),
+            "反代场景下不该把代理地址记成客户端：{lines:?}"
+        );
     }
 
     /// 本人改密：旧密码必须正确；改后旧 token 仍可用（无状态设计），

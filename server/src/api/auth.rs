@@ -1,15 +1,14 @@
 use axum::Extension;
-use axum::extract::connect_info::ConnectInfo;
 use axum::extract::{Request, State};
 use axum::middleware::Next;
 use axum::response::Response;
 use serde::{Deserialize, Serialize};
-use std::net::SocketAddr;
 use validator::Validate;
 
 use crate::auth::Role;
 use crate::auth::guard::AuthUser;
 use crate::auth::jwt;
+use crate::client_ip::ClientIp;
 use crate::error::{AppError, AppResult};
 use crate::extract::{Json, Resp};
 use crate::repo::UserRec;
@@ -64,18 +63,17 @@ impl std::fmt::Debug for LoginIn {
 const BAD_CREDENTIALS: &str = "用户名或密码错误";
 const TOKEN_EXPIRED: &str = "登录已过期，请重新登录";
 
-/// 登录限流：同 IP ≤10 次/60s（未认证公开面，每次尝试都吃 argon2），超限 42900
+/// 登录限流：同一**客户端** ≤10 次/60s（未认证公开面，每次尝试都吃 argon2），超限 42900。
+/// 地址取 `ClientIp`（反代后是 XFF 里的真客户端，见 src/client_ip.rs），不是 TCP 对端
 pub async fn login_rate_limit(
     State(state): State<AppState>,
-    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    Extension(client): Extension<ClientIp>,
     req: Request,
     next: Next,
 ) -> AppResult<Response> {
-    if !state
-        .limiter
-        .allow(addr.ip(), chrono::Utc::now().timestamp())
-    {
-        tracing::warn!(ip = %addr.ip(), "login rate limited");
+    let key = client.key();
+    if !state.limiter.allow(key, chrono::Utc::now().timestamp()) {
+        tracing::warn!(ip = %key, "login rate limited");
         return Err(AppError::TooManyRequests(
             "登录尝试过于频繁，请一分钟后再试".to_string(),
         ));
@@ -85,10 +83,12 @@ pub async fn login_rate_limit(
 
 pub async fn login(
     State(state): State<AppState>,
-    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    Extension(client): Extension<ClientIp>,
     Json(body): Json<LoginIn>,
 ) -> AppResult<Resp<serde_json::Value>> {
     body.validate()?;
+    // 限流、锁定、日志用同一个地址：换一头都能绕开另一头
+    let key = client.key();
     // 口令失败按 IP + 用户名两个维度记账（src/rate.rs::LoginLockout）。
     // 顺序是"先验密、再记账"：锁定期内也验密，密码对就放行并清零，
     // 所以攻击者拿错密码只能把自己挡在外面，锁不死合法用户。
@@ -98,22 +98,21 @@ pub async fn login(
         .await?
     {
         Some(rec) => {
-            state.lockout.record_success(addr.ip(), &body.username);
+            state.lockout.record_success(key, &body.username);
             rec
         }
         None => {
             // 爆破信号必须留痕（此前失败零日志）
-            tracing::warn!(username = ?body.username, ip = %addr.ip(), "login failed");
-            let rest = state.lockout.record_failure(
-                addr.ip(),
-                &body.username,
-                chrono::Utc::now().timestamp(),
-            );
+            tracing::warn!(username = ?body.username, ip = %key, "login failed");
+            let rest =
+                state
+                    .lockout
+                    .record_failure(key, &body.username, chrono::Utc::now().timestamp());
             return Err(match rest {
                 Some(secs) => {
                     tracing::warn!(
                         username = ?body.username,
-                        ip = %addr.ip(),
+                        ip = %key,
                         cooldown_secs = secs,
                         "login locked"
                     );
@@ -124,7 +123,7 @@ pub async fn login(
         }
     };
     if rec.status == 0 {
-        tracing::warn!(username = ?body.username, ip = %addr.ip(), "login blocked: disabled");
+        tracing::warn!(username = ?body.username, ip = %key, "login blocked: disabled");
         return Err(AppError::Forbidden("账号已停用".to_string()));
     }
     let (token, expires_in) = jwt::issue(

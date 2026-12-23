@@ -5,7 +5,8 @@
 //! 频率闸用滑动而不是整分钟对齐的固定窗口：固定窗口在分钟边界会把配额清零，
 //! 既能被"59 秒 + 01 分"打出两倍速率，也让任何跨分钟的测试随机翻脸。
 //! 未认证接口每次尝试都吃 argon2（~几十 ms CPU + 19MiB），无上限时公开可打。
-//! 注意：反代后 `ConnectInfo` 是代理 IP，需要按部署拓扑改取 X-Forwarded-For。
+//! 注意：两处都按 `ClientIp` 记账——反代后面那是 XFF 里的真客户端，不是代理地址
+//! （信任表与取值规则见 src/client_ip.rs）。
 
 use std::collections::HashMap;
 use std::net::IpAddr;

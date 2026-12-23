@@ -24,6 +24,9 @@ pub struct Config {
     pub jwt_secret: String,
     pub jwt_expires_secs: i64,
     pub cors_origins: Vec<String>,
+    /// 可信反向代理（`runtime.trusted_proxies`）。空表 = 不信任任何代理，
+    /// `X-Forwarded-For` 一律忽略，见 src/client_ip.rs
+    pub trusted_proxies: crate::client_ip::TrustedProxies,
     pub static_dir: String,
     /// 上传件落盘目录（经 `/uploads/*` 公开读）与单文件上限
     pub upload_dir: String,
@@ -77,6 +80,8 @@ pub struct RuntimeFile {
     /// 显式允许出厂密钥跑 release（默认 false；debug 构建隐式放行、仅告警）
     pub allow_dev_jwt_secret: bool,
     pub cors_origins: Vec<String>,
+    /// IP 或 CIDR 的列表；默认 `[]`（不信任任何代理）
+    pub trusted_proxies: Vec<String>,
     pub static_dir: String,
     pub upload_dir: String,
     pub upload_max_mb: u32,
@@ -222,6 +227,16 @@ impl Config {
                 ))
             })?;
         }
+        // 反代信任表：默认空表 = 谁都不信，XFF 完全忽略（src/client_ip.rs）。
+        // 写错的条目启动即失败，不静默丢掉——少一条信任项的表现是"日志里全是代理 IP"，
+        // 部署的人往往过很久才发现
+        let trusted_proxies = crate::client_ip::TrustedProxies::parse(
+            &env_or("RTP_TRUSTED_PROXIES", &r.trusted_proxies.join(","))
+                .split(',')
+                .map(str::to_string)
+                .collect::<Vec<_>>(),
+        )
+        .map_err(|e| AppError::Internal(anyhow::anyhow!(e)))?;
         // YAML 默认值本身必须合法（否则首启落库时才炸）
         file.biz.validate()?;
 
@@ -248,6 +263,7 @@ impl Config {
                 jwt_secret,
                 jwt_expires_secs,
                 cors_origins,
+                trusted_proxies,
                 static_dir: env_or("RTP_STATIC_DIR", &r.static_dir),
                 upload_dir: env_or("RTP_UPLOAD_DIR", &r.upload_dir),
                 upload_max_mb: check_upload_mb(env_parse("RTP_UPLOAD_MAX_MB", r.upload_max_mb)?)?,
@@ -273,6 +289,8 @@ mod tests {
             "postgres://rtemp:rtemp123@localhost:5432/rtemp"
         );
         assert_eq!(cfg.cors_origins, vec!["http://localhost:5173".to_string()]);
+        // 出厂不信任任何代理：反代部署必须自己配（src/client_ip.rs）
+        assert!(cfg.trusted_proxies.is_empty());
         assert_eq!(cfg.db_max_connections, 10);
         assert_eq!(biz.site.name, "rtemp 后台管理");
         assert_eq!(biz.pagination.default_size, 20);

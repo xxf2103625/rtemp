@@ -30,6 +30,8 @@ async-trait = "0.1"
 serde_yaml_ng = "0.10"
 dotenvy = "0.15.7"
 mimalloc = "0.1.52"
+# 反代信任表的 CIDR 解析（src/client_ip.rs）：自己写掩码匹配容易在 v4/v6 混配上出错
+ipnet = "2.12.3"
 
 [dev-dependencies]
 http-body-util = "0.1"
