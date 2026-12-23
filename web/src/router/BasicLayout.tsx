@@ -9,7 +9,6 @@ import {
   Menu,
   Space,
   Spin,
-  Tooltip,
   type MenuProps,
 } from "antd";
 import {
@@ -24,6 +23,7 @@ import { Outlet, useLocation, useNavigate } from "react-router";
 import { useSite, useSiteTitle } from "../api/biz";
 import { allows } from "../auth/role";
 import ChangePasswordModal from "../components/ChangePasswordModal";
+import Hint from "../components/Hint";
 import ThemeToggle from "../components/ThemeToggle";
 import { siderBg } from "../styles/theme";
 import { logout, useAuth } from "../store/auth";
@@ -190,7 +190,8 @@ export default function BasicLayout() {
             zIndex: 10,
           }}
         >
-          <Tooltip title={wide ? (collapsed ? "展开导航" : "收起导航") : "打开导航"}>
+          {/* 触屏不挂 Tooltip（Hint），否则点完没有 mouseleave，提示会一直挂在屏幕上 */}
+          <Hint title={wide ? (collapsed ? "展开导航" : "收起导航") : "打开导航"}>
             <Button
               type="text"
               size="large"
@@ -198,7 +199,7 @@ export default function BasicLayout() {
               icon={<MenuOutlined />}
               onClick={() => (wide ? setCollapsed((c) => !c) : setDrawerOpen(true))}
             />
-          </Tooltip>
+          </Hint>
           <Space size={4}>
             <ThemeToggle />
             <Dropdown

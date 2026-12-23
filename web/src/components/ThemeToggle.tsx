@@ -1,5 +1,6 @@
-import { Button, Tooltip } from "antd";
+import { Button } from "antd";
 import { BulbFilled, BulbOutlined } from "@ant-design/icons";
+import Hint from "./Hint";
 import { useTheme } from "../store/theme";
 
 export default function ThemeToggle() {
@@ -7,7 +8,7 @@ export default function ThemeToggle() {
   const toggle = useTheme((s) => s.toggle);
   const dark = mode === "dark";
   return (
-    <Tooltip title={dark ? "切换到亮色" : "切换到暗色"}>
+    <Hint title={dark ? "切换到亮色" : "切换到暗色"}>
       <Button
         type="text"
         size="large"
@@ -15,6 +16,6 @@ export default function ThemeToggle() {
         icon={dark ? <BulbFilled /> : <BulbOutlined />}
         onClick={toggle}
       />
-    </Tooltip>
+    </Hint>
   );
 }
