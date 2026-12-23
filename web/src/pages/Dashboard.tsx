@@ -8,6 +8,7 @@ import { api } from "../api/http";
 import type { DashboardSummary, DashboardTrend, RoleItem } from "../api/types";
 import { allows } from "../auth/role";
 import ChangePasswordModal from "../components/ChangePasswordModal";
+import { QueryError } from "../components/QueryState";
 import { useAuth } from "../store/auth";
 
 // 图表单独成 chunk：@ant-design/charts + G2 不小，异步加载才不拖慢首屏
@@ -30,10 +31,11 @@ export default function Dashboard() {
   const canAdmin = allows(user?.roles ?? [], "admin");
   const [pwdOpen, setPwdOpen] = useState(false);
 
-  const { data, isPending, isError, error } = useQuery({
+  const summaryQuery = useQuery({
     queryKey: ["dashboard", "summary"],
     queryFn: () => api.get<DashboardSummary>("/dashboard/summary"),
   });
+  const { data, isPending, isError } = summaryQuery;
 
   const { data: roleDict } = useQuery({
     queryKey: ["roles"],
@@ -45,9 +47,8 @@ export default function Dashboard() {
     queryFn: () => api.get<DashboardTrend>(`/dashboard/trend?days=${TREND_DAYS}`),
   });
 
-  if (isError) {
-    return <Alert type="error" showIcon title="加载失败" description={(error as Error).message} />;
-  }
+  // 概览是整页的主数据，挂了就整页换成错误态（口径见 components/QueryState）
+  if (isError) return <QueryError query={summaryQuery} />;
 
   return (
     <Space direction="vertical" size={16} style={{ width: "100%" }}>

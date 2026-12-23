@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { usePolicy } from "../api/biz";
 import { api } from "../api/http";
 import type { RoleItem, UploadResult, UserMe } from "../api/types";
+import { QueryError } from "../components/QueryState";
 import { useAuth } from "../store/auth";
 
 interface ProfileForm {
@@ -16,9 +17,10 @@ export default function Profile() {
   const { message } = App.useApp();
   const user = useAuth((s) => s.user);
   const setUser = useAuth((s) => s.setUser);
-  const { data: policy } = usePolicy();
+  const policyQuery = usePolicy();
+  const policy = policyQuery.data;
   const avatars = policy?.avatars ?? [];
-  const { data: roles } = useQuery({
+  const rolesQuery = useQuery({
     queryKey: ["roles"],
     queryFn: () => api.get<RoleItem[]>("/roles"),
     staleTime: Infinity,
@@ -113,6 +115,16 @@ export default function Profile() {
               );
             })}
           </Space>
+          {/* 策略挂了头像集是空的、大小上限退回默认值：不说就是"这里怎么什么都没有" */}
+          {policyQuery.isError && (
+            <QueryError
+              query={policyQuery}
+              type="warning"
+              title="站点策略加载失败"
+              impact="内置头像集为空，上传大小上限按默认值显示。"
+              style={{ marginTop: 8 }}
+            />
+          )}
         </Form.Item>
         <Form.Item label="用户名" extra="创建后不可修改">
           <Input value={user?.username} disabled style={{ maxWidth: 240 }} />
@@ -120,9 +132,18 @@ export default function Profile() {
         <Form.Item label="角色">
           <Space size={4} wrap>
             {user?.roles.map((r) => (
-              <Tag key={r}>{roles?.find((x) => x.code === r)?.name ?? r}</Tag>
+              <Tag key={r}>{rolesQuery.data?.find((x) => x.code === r)?.name ?? r}</Tag>
             ))}
           </Space>
+          {rolesQuery.isError && (
+            <QueryError
+              query={rolesQuery}
+              type="warning"
+              title="角色字典加载失败"
+              impact="上面的角色名暂时按内部代码显示。"
+              style={{ marginTop: 8 }}
+            />
+          )}
         </Form.Item>
         <Form.Item
           name="nickname"

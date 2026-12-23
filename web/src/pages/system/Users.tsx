@@ -22,6 +22,7 @@ import type { PageData, RoleCode, RoleItem, UserRow } from "../../api/types";
 import { allows } from "../../auth/role";
 import Auth from "../../components/Auth";
 import BatchTable, { type BatchAction } from "../../components/BatchTable";
+import { QueryError } from "../../components/QueryState";
 import { useAuth } from "../../store/auth";
 
 interface UserFormValues {
@@ -339,6 +340,8 @@ export default function Users() {
           </Button>
         </Auth>
       </Space>
+      {/* 列表挂了时表格只剩"暂无数据"，看不出是筛空了还是接口没通，得说清楚并给重试 */}
+      {listQuery.isError && <QueryError query={listQuery} style={{ marginBottom: 16 }} />}
       <BatchTable<UserRow>
         rowKey="id"
         batchActions={batchActions}
@@ -409,6 +412,17 @@ export default function Users() {
             name="roles"
             label="角色"
             rules={[{ required: true, message: "至少选择一个角色" }]}
+            // 字典挂了下拉就是空的，不说明会被当成"这系统没有角色"
+            extra={
+              rolesQuery.isError ? (
+                <QueryError
+                  query={rolesQuery}
+                  type="warning"
+                  title="角色字典加载失败"
+                  impact="下面的选项可能是空的。"
+                />
+              ) : undefined
+            }
           >
             <Select
               mode="multiple"

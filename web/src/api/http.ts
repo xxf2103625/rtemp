@@ -42,6 +42,15 @@ const http = axios.create({ baseURL: "/api", timeout: 15000 });
  */
 const UPLOAD_TIMEOUT_MS = 120_000;
 
+/**
+ * 网络层错误的中文口径。拦截器的全局 toast 和页面级兜底
+ * （`components/QueryState.tsx`）共用这一份——两处措辞不一致时，用户会以为
+ * 是两个不同的故障。
+ */
+export function transportErrorText(status?: number): string {
+  return status ? `请求失败（HTTP ${status}）` : "网络异常，请稍后重试";
+}
+
 /** axios 配置 + 一个请求级标记：`silent` 的请求失败不弹全局提示 */
 export type ReqOpts = AxiosRequestConfig & { silent?: boolean };
 
@@ -113,14 +122,7 @@ http.interceptors.response.use(
       return Promise.reject(error);
     }
     if (!silent) {
-      notifyError(
-        withRid(
-          error.response
-            ? `请求失败（HTTP ${error.response.status}）`
-            : "网络异常，请稍后重试",
-          rid,
-        ),
-      );
+      notifyError(withRid(transportErrorText(error.response?.status), rid));
     }
     return Promise.reject(error);
   },

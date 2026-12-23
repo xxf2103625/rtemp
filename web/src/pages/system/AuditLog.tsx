@@ -20,6 +20,7 @@ import { downloadCsv, toCsv } from "../../components/csv";
 // 审计流水不挂 batchActions：只读流水没有可批量执行的动作，
 // 用同一张表组件但不启用批量（组件退化成普通 Table）
 import BatchTable from "../../components/BatchTable";
+import { QueryError } from "../../components/QueryState";
 
 // 方法/状态用颜色区分，扫读审计流水更快
 const METHOD_COLOR: Record<string, string> = {
@@ -294,6 +295,8 @@ export default function AuditLog() {
         仅记录显式开启审计的接口（业务配置变更 / 删除用户 / 改密）；筛选条件写在地址栏，可直接分享；「导出
         CSV」按当前筛选导出（最多 {EXPORT_MAX} 条）
       </div>
+      {/* 上方那个「刷新」按钮不带失败信息：接口挂了这里只会安静地显示空表 */}
+      {listQuery.isError && <QueryError query={listQuery} style={{ marginBottom: 12 }} />}
       <BatchTable<AuditEntry>
         rowKey="id"
         loading={listQuery.isPending}
