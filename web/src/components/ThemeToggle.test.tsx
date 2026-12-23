@@ -59,16 +59,10 @@ describe("ThemeToggle", () => {
     expect(JSON.parse(localStorage.getItem(PERSIST_KEY)!).state.mode).toBe("dark");
   });
 
-  it("无障碍名同时给出当前档与下一档", () => {
-    expect(label()).toContain("固定浅色");
-    expect(label()).toContain("切换到深色");
-  });
-
-  // 固定暗 与 跟随系统+OS暗 的图标不同，但只有无障碍名能说明"这一档会跟着 OS 变"
-  it("跟随系统时把生效档也写进无障碍名", () => {
+  // 单按钮没有可见文字，无障碍名必须存在且只说这是干什么的（不播报档位）
+  it("无障碍名固定是「明暗主题」，不随档位变化", () => {
+    expect(label()).toBe("明暗主题");
     setMode("system");
-    // jsdom 的 matchMedia 恒 false，生效档就是亮色
-    expect(label()).toContain("跟随系统（当前亮色）");
-    expect(label()).toContain("切换到浅色");
+    expect(label()).toBe("明暗主题");
   });
 });
