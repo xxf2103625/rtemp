@@ -2,6 +2,8 @@
 
 > PostgreSQL 17+ + sqlx 0.9（runtime 查询 + `sqlx migrate`），选型依据见 [TECH.md](TECH.md)。
 > 状态：已实现（`server/migrations/0001_init.sql` + `server/src/repo/pg.rs`），开发环境用本机 brew PostgreSQL 17。
+> 迁移只有 `0001` 一个文件：上线前的三次返工（外键动作、审计表、排序索引）已合并进去，
+> 旧库需重建一次（USAGE.md §1）。
 
 ## 1. 范围
 
@@ -128,7 +130,7 @@ cd server && RTP_TEST_DATABASE_URL=postgres://rtemp:rtemp123@localhost:5432/rtem
 - 软删除、乐观锁——后台模版单管理员写路径，唯一约束 + 整段 upsert 足够。
 - 读写分离、多库路由——单实例单库假设不变；池上限已可配（`runtime.db_max_connections` + `RTP_DB_MAX_CONNECTIONS`），`acquire_timeout` 5s / `max_lifetime` 30min / `idle_timeout` 5min 是常量（`main.rs`），单条 SQL 的上限走 `runtime.db_statement_timeout_secs`。
 
-## 9. 审计日志（opt-in，0003_audit_log.sql）
+## 9. 审计日志（opt-in，表在 §3 的 `0001_init.sql` 里）
 
 不是全局拦截：**只有显式挂了 `audit_layer` 的接口才写审计**。在 `api/mod.rs` 给某个 MethodRouter 加 `.layer(audit_layer)` 即开启，去掉即关——默认不审计任何接口，按需手动加。
 

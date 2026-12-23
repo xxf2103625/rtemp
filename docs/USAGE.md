@@ -24,6 +24,11 @@ psql -d postgres -c "create role rtemp login password 'rtemp123' createdb" \
 后端启动自动执行迁移与种子（用户、业务配置）。无数据库时可用
 `cargo run --features memory-store`：数据仅存进程内、重启丢失，接口行为不变。
 
+> **手上已经有旧库的**（迁移还是 `0001`~`0004` 那版时建的）要重建一次：迁移已合并成单个
+> `0001_init.sql`，`_sqlx_migrations` 里记的校验和与版本号都对不上，sqlx 会拒绝启动。
+> 开发库直接 `dropdb rtemp && createdb -O rtemp rtemp` 再启动即可（种子账号会重新写入，
+> 你改过的业务配置值会回到 `config/default.yaml` 的默认值）。
+
 ### 启动
 
 ```bash
@@ -96,7 +101,7 @@ rtemp/
 | `RTP_DATABASE_URL` | `postgres://rtemp:rtemp123@localhost:5432/rtemp` | PostgreSQL 连接串 |
 | `RTP_UPLOAD_DIR` | `./data/uploads` | 上传件（头像）落盘目录，启动即建；**要放持久化存储并随库备份**（文件不在数据库里） |
 | `RTP_UPLOAD_MAX_MB` | `2` | 单张上传大小上限（1~20 MB） |
-| `RTP_REQUEST_TIMEOUT_SECS` | `10` | 单个 `/api` 请求从进来到响应头就绪的上限（0 ~ 300 秒，0 = 不限制且整层不挂）。超时回 50400 信封（不是静默断开），access log 仍留下一行。没有它，一条被锁住的查询会让请求无限挂着：前端 15 秒就放弃了，服务端还占着连接 |
+| `RTP_REQUEST_TIMEOUT_SECS` | `10` | 单个 `/api` 请求从进来到响应头就绪的上限（0 ~ 300 秒，0 = 不限制）。超时回 50400 信封（不是静默断开），access log 仍留下一行。没有它，一条被锁住的查询会让请求无限挂着：前端 15 秒就放弃了，服务端还占着连接。**只挂在会算不完的路由组上**（登录 + 登录态接口，见 `src/timeout.rs`）；`POST /uploads` 不吃这层，用自己的 120 秒预算（`api/upload.rs::UPLOAD_BUDGET`），因为 multipart 的 body 在 handler 里读，客户端上行时间会全算进来 |
 | `RTP_DB_STATEMENT_TIMEOUT_SECS` | `8` | 单条 SQL 的上限（建连接时 `set statement_timeout`，0 = 交给 PG 默认不限）。**必须小于** `RTP_REQUEST_TIMEOUT_SECS`，否则永远是请求超时先响、只看到 504 而看不到真正的 DB 错误（启动即校验）。这层才是真正把 PG CPU 收回来的一方：请求超时只丢弃 future，SQL 还在服务端跑（`src/timeout.rs`） |
 | `RTP_DB_MAX_CONNECTIONS` | `10` | 连接池上限（1~100，上限受 PG `max_connections` 约束）。并发 DB 请求的第一道天花板：实测 90 并发打列表、上限 10 时 p50 从 ~10ms 涨到 70ms（排队等连接）。经验值 = PG `max_connections` ÷ 实例数，留余量给运维连接 |
 | `RTP_JWT_SECRET` | `rtemp-dev-secret-change-me` | **生产必改**，HS256 签名密钥；空值拒绝启动，出厂值 release 构建拒绝启动 |
