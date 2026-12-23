@@ -36,6 +36,7 @@ const entries: Entry[] = [
   { path: "feedback", label: "反馈", load: () => import("./Feedback") },
   { path: "navigation", label: "导航", load: () => import("./Navigation") },
   { path: "charts", label: "图表", load: () => import("./Charts") },
+  { path: "business", label: "业务组件", load: () => import("./Business") },
 ];
 
 /** 挂进 BasicLayout 那层布局路由的子路由（侧栏 + 顶栏都在，跟业务页一致） */

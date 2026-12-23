@@ -18,10 +18,10 @@ function childPaths(): string[] {
 }
 
 describe("组件预览的路由与菜单契约", () => {
-  it("挂在 /dev 下，七个二级页且路径不重复", () => {
+  it("挂在 /dev 下，八个二级页且路径不重复", () => {
     const paths = childPaths();
     expect(dev.path).toBe("/dev");
-    expect(paths).toHaveLength(7);
+    expect(paths).toHaveLength(8);
     expect(new Set(paths).size).toBe(paths.length);
   });
 

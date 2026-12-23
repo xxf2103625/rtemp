@@ -47,7 +47,7 @@ export default function Dashboard() {
           title="这个账号还在用出厂默认口令"
           description="部署检查单要求上线前改掉种子账号密码；只要没改，任何知道模版默认口令的人都能登进来。"
           action={
-            <Button size="small" danger onClick={() => setPwdOpen(true)}>
+            <Button type="primary" size="small" danger onClick={() => setPwdOpen(true)}>
               立即修改
             </Button>
           }

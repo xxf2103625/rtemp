@@ -293,7 +293,7 @@ rtemp/
 
 ### 组件预览（仅开发模式）
 
-`pnpm dev` 起来后侧栏多出「组件预览」，七个二级页：通用 / 布局 / 数据录入 / 数据展示 / 反馈 / 导航 / 图表。每个卡片右上角标了它在业务里的出处（`项目里用在 pages/system/Users.tsx`），`BatchTable` 批量启停、`Upload` 头像、`DatePicker` 时间过滤这些示例用的就是业务里那套封装；切主题时标签色阶、Alert 色块、图表配色（G2 的 `classicDark`）都跟着变。正式包里这一整块不存在：
+`pnpm dev` 起来后侧栏多出「组件预览」，八个二级页：通用 / 布局 / 数据录入 / 数据展示 / 反馈 / 导航 / 图表 / 业务组件。每个卡片右上角标了它在业务里的出处（`项目里用在 pages/system/Users.tsx`），`BatchTable` 批量启停、`Upload` 头像、`DatePicker` 时间过滤这些示例用的就是业务里那套封装；切主题时标签色阶、Alert 色块、图表配色（G2 的 `classicDark`）都跟着变。最后那页「业务组件」演示模板自带的封装（`Auth`、`BatchTable`、`ChangePasswordModal`、`Hint`、`ThemeToggle`，以及 `router/meta.ts` 那套标题区约定），渲染的是 `src/components` 里那份本体、不是预览复刻，所以这里点「打开改密码弹窗」会真的走 `PUT /auth/password`。正式包里这一整块不存在：
 
 - 代码全在 `web/dev/preview/`，`web/src/` 只有两处引用它——`router/index.tsx` 挂路由、`router/BasicLayout.tsx` 挂菜单，两处都写成 `...(import.meta.env.DEV ? xxx() : [])`；
 - 打包时 Vite 把 `import.meta.env.DEV` 换成字面量 `false`，三元折叠成 `[]`，`previewRoutes()` / `previewMenu()` 成为未引用；`dev/preview/index.tsx` 顶层只有类型、常量与函数声明（`lazy()` 写在函数体内，不在顶层执行），没有副作用，Rollup 于是整块摇掉：`dist/` 里搜不到「组件预览」，直接访问 `/dev/*` 落到 `*` 路由出 404 页；
