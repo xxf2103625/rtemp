@@ -76,8 +76,56 @@ const menuOnNavy = {
   itemPaddingInline: 12,
 };
 
+/**
+ * Alert 的底色与描边自己给，不用 antd 从种子色推导的那套（实测值都在下面）。
+ *
+ * 推导值两个模式都跑偏：
+ * - 亮色 info 底 `#b6c2bf`（OKLab L 0.80）、warning 底 `#e6e0cf`（L 0.91）。种子色本身
+ *   只有 L 0.55，跟白做 alpha 混合只能得到**中明度、彩度被冲光**的灰调：压在白卡片
+ *   （L 1.0）上像两块脏印子，而暖米与冷灰同页摆放还会互相染色（同时对比把米色推黄、
+ *   把灰色推青），于是"看着不舒服"。
+ * - 暗色 info 底 `#111919`（L 0.21）比页面底 `#16191d`（L 0.21）还暗，边框 `#133534`
+ *   对容器只有 1.03:1：边界看不见、色相全丢，只剩一个洞。
+ *
+ * 换成 Bootstrap `*-bg-subtle / *-border-subtle` 那两层。配方（数值由 styles/theme.test.ts
+ * 逐条钉住）：
+ *
+ * | 档 | OKLab 明度 L | 彩度 C |
+ * | --- | --- | --- |
+ * | 亮色底 | 0.955（白卡 1.0 与页面底 0.98 之上偏浅） | 种子的 ~0.34 倍 |
+ * | 亮色边 | 0.87 | 种子的 ~0.54 倍 |
+ * | 暗色底 | 0.37（页面底 0.21、容器 0.32 之上） | 种子的 ~0.43 倍 |
+ * | 暗色边 | 0.50 | 种子的 ~0.63 倍 |
+ *
+ * 三条讲究：
+ *
+ * 1. **色相跟的是 sRGB 色相角，不是 OKLCH 色相角**。种子红 `#dc3545` 的 OKLCH 角是 80°
+ *    （偏橙），沿等色相角提亮会淡成砖茶色--那正是"脏"的另一半成因；保持 sRGB 角等价于
+ *    "往白里兑"，也就是人给这支颜色起的名字（红/琥珀/青/绿），淡下来仍是同一档语义。
+ * 2. **彩度三档递增**：色块最低（只够读出是哪档语义）、边框居中（负责边界可读）、图标
+ *    最高（暗色下把 Alert 作用域里的 `colorX` 换成提亮档，实心种子压在自己的色块上只有
+ *    2.2~2.4:1，换完 3.2~3.9:1）。正文沿用 antd 的 `colorText`：亮 13.5:1、暗 7.5:1。
+ * 3. **暗色的"加色"是提亮不是压暗**，所以 Alert 底恒比它所在的容器亮一档（对页面底
+ *    1.65~1.74:1），不再往容器里挖洞。
+ */
+const alertTint = {
+  light: {
+    warning: { bg: "#feeddd", border: "#eeceae" },
+    info: { bg: "#dcf7f4", border: "#abe0dc" },
+    success: { bg: "#e2f6e9", border: "#b7e0c6" },
+    error: { bg: "#ffe9e8", border: "#f7c7c5" },
+  },
+  dark: {
+    warning: { bg: "#523a22", border: "#805a32" },
+    info: { bg: "#1a4846", border: "#21716d" },
+    success: { bg: "#284835", border: "#3c7052" },
+    error: { bg: "#573534", border: "#895151" },
+  },
+} as const;
+
 export function adminlteTheme(mode: ThemeMode): ThemeConfig {
   const dark = mode === "dark";
+  const tint = alertTint[mode];
   return {
     algorithm: dark ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm,
     cssVar: {},
@@ -128,6 +176,28 @@ export function adminlteTheme(mode: ThemeMode): ThemeConfig {
         rowHoverBg: dark ? "rgba(255, 255, 255, 0.05)" : "rgba(18, 124, 175, 0.06)",
         borderColor: dark ? "rgba(255, 255, 255, 0.1)" : lte.lightBorderSoft,
         headerSplitColor: dark ? "rgba(255, 255, 255, 0.1)" : lte.lightBorderSoft,
+      },
+      // 这几条只作用于 Alert 自己的样式作用域（Alert 的底色读 colorXBg、描边读 colorXBorder、
+      // 图标读 colorX；Alert 正文读全局 colorText，所以不在这里动）
+      Alert: {
+        colorWarningBg: tint.warning.bg,
+        colorWarningBorder: tint.warning.border,
+        colorInfoBg: tint.info.bg,
+        colorInfoBorder: tint.info.border,
+        colorSuccessBg: tint.success.bg,
+        colorSuccessBorder: tint.success.border,
+        colorErrorBg: tint.error.bg,
+        colorErrorBorder: tint.error.border,
+        // 暗色下图标换成同色相提亮档：实心种子色压在自己的色块上只有 2.2~2.4:1，
+        // 提亮档 3.2~3.9:1（非文字元素按 3:1 要求）
+        ...(dark
+          ? {
+              colorWarning: lte.amberText,
+              colorInfo: lte.tealText,
+              colorSuccess: lte.successText,
+              colorError: lte.dangerText,
+            }
+          : {}),
       },
     },
   };
