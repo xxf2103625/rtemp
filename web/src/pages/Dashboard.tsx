@@ -76,7 +76,10 @@ export default function Dashboard() {
               title="用户总数"
               value={data?.user_total ?? 0}
               prefix={
-                <span className="stat-icon stat-icon-blue" style={{ marginRight: 12, verticalAlign: "middle" }}>
+                <span
+                  className="stat-icon stat-icon-primary"
+                  style={{ marginRight: 12, verticalAlign: "middle" }}
+                >
                   <TeamOutlined />
                 </span>
               }

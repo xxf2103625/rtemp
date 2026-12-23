@@ -14,7 +14,6 @@ import { allows } from "../auth/role";
 import ChangePasswordModal from "../components/ChangePasswordModal";
 import ThemeToggle from "../components/ThemeToggle";
 import { logout, useAuth } from "../store/auth";
-import { useTheme } from "../store/theme";
 
 const { Header, Sider, Content } = Layout;
 
@@ -22,8 +21,8 @@ export default function BasicLayout() {
   const user = useAuth((s) => s.user);
   const navigate = useNavigate();
   const location = useLocation();
-  const mode = useTheme((s) => s.mode);
-  const siderTheme = mode === "dark" ? "dark" : "light";
+  // 侧栏两个模式下都是深色（AdminLTE 的 semi-dark skin：深色侧栏 + 浅色头部），
+  // 配色在 styles/theme.ts 的 Layout.siderBg / Menu.dark* 里定
   const [pwdOpen, setPwdOpen] = useState(false);
   const { data: site } = useSite();
   useSiteTitle(site?.name, "rtemp 后台管理");
@@ -63,7 +62,7 @@ export default function BasicLayout() {
 
   return (
     <Layout style={{ minHeight: "100vh" }}>
-      <Sider theme={siderTheme} breakpoint={undefined} collapsible>
+      <Sider theme="dark" breakpoint={undefined} collapsible>
         <div
           style={{
             height: 56,
@@ -74,6 +73,8 @@ export default function BasicLayout() {
             gap: 10,
             fontWeight: 600,
             fontSize: 16,
+            // 侧栏两个模式下都是 navy，标题色必须自己给：亮色模式下继承来的是深色正文色
+            color: "rgba(255, 255, 255, 0.92)",
           }}
         >
           <span className="app-logo-mark">
@@ -82,7 +83,7 @@ export default function BasicLayout() {
           {site?.short_name ?? "rtemp 后台"}
         </div>
         <Menu
-          theme={siderTheme}
+          theme="dark"
           mode="inline"
           items={items}
           selectedKeys={[location.pathname]}

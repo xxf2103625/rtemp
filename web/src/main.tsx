@@ -1,7 +1,7 @@
 import { StrictMode, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { RouterProvider } from "react-router";
-import { App as AntdApp, ConfigProvider, theme as antdTheme } from "antd";
+import { App as AntdApp, ConfigProvider } from "antd";
 import zhCN from "antd/locale/zh_CN";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import dayjs from "dayjs";
@@ -9,6 +9,7 @@ import "dayjs/locale/zh-cn";
 import { router } from "./router";
 import { MessageBridge } from "./MessageBridge";
 import { useTheme } from "./store/theme";
+import { adminlteTheme } from "./styles/theme";
 import "./styles/global.css";
 
 dayjs.locale("zh-cn");
@@ -38,14 +39,7 @@ function ThemedApp() {
   }, [mode]);
 
   return (
-    <ConfigProvider
-      locale={zhCN}
-      theme={{
-        algorithm: mode === "dark" ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm,
-        cssVar: {},
-        token: { colorPrimary: "#2563eb", borderRadius: 8 },
-      }}
-    >
+    <ConfigProvider locale={zhCN} theme={adminlteTheme(mode)}>
       <AntdApp>
         <QueryClientProvider client={queryClient}>
           <Bridge />

@@ -213,9 +213,29 @@ rtemp/
 - 批量参数取的是**列表快照**（`nickname`/`roles`/`status` 一起回写全量字段）：两个管理员同开一页时，后提交的一方会把另一方期间的修改写回旧值。要更强的并发语义就改成 PATCH 局部更新，模板阶段按快照口径用。
 - 确认弹层停留期间本页数据变了（翻页、换搜索词、别人删了人）会清空勾选，此时点「确认」只提示"勾选已清空"，不会把 0 行报成执行成功。
 
-### 明暗主题
+### 明暗主题与配色
 
-右上角灯泡按钮切换，选择持久化（key `rtemp-theme`），登录页也可切换。
+右上角灯泡按钮切换，选择持久化（key `rtemp-theme`），登录页也可切换。整套主题是一个 `ThemeConfig`：`web/src/styles/theme.ts` 的 `adminlteTheme(mode)`，`main.tsx` 直接喂给 `ConfigProvider`（`cssVar` 开着，组件里取色用 `var(--ant-color-primary)` 这类变量，别再写死 hex）。
+
+**色板取自 AdminLTE 4 的扩展色板**（[adminlte.io/themes/v4/docs/colors.html](https://adminlte.io/themes/v4/docs/colors.html)），语义色沿用 Bootstrap 5.3：
+
+| 用途 | 值 | 出处 |
+| --- | --- | --- |
+| `colorPrimary` / 链接（亮） | `sky #127caf` | AdminLTE 经典蓝的重做版（白字 4.6:1），对应 v2 的 skin-blue |
+| `colorSuccess` / `colorError` | `#198754` / `#dc3545` | Bootstrap 5.3 theme colors |
+| `colorWarning` | `amber #a56710` | 不用 Bootstrap 的 `#ffc107`：antd 里 warning 既当背景也当文字，黄底配白字只有 1.6:1 |
+| `colorInfo` | `teal #12827d` | AdminLTE 原话：嫌 cyan 太亮时用的那个 info |
+| 侧栏 | `navy #1d2d4c`（暗色压成 `#16233c`） | AdminLTE 的 semi-dark skin：深色侧栏 + 浅色头部，两个模式都这样 |
+| 表头 / 页面底 / 描边 | `#f8f9fa`、`#2c3034`、`#dee2e6`、`rgba(255,255,255,.15)` | Bootstrap 的 body-tertiary / body-secondary / border |
+| 圆角 | `6 / 8 / 4 / 2` | Bootstrap 的 `.375rem / .5rem / .25rem / .125rem`（显式钉住四档，不再靠 antd 默认推导） |
+
+规则只有两条，改色前先看：
+
+- **实心面**（按钮、选中项、进度条、Tag）两个模式同一批种子色——AdminLTE 那批色就是按"配白字 ≥ 4.5:1"生成的；antd 的暗色算法会再压暗一档（sky→`#126c98`），压完配白字仍是 5.0:1。
+- **当文字/链接用**时暗色必须换提亮档（Bootstrap 的 `*-text-emphasis` 思路）：`#127caf` 当文字压在 `#16191d` 上只有 3.3:1，所以 `colorLink` 给 `#6cbcee`（渲染成 `#5fa3cd`，6.4:1），`color*Text` 四档实测 4.6 ~ 5.7:1。
+- 一处没救：`type="link"` 的 danger 走实心 `colorError`（暗色 3.1:1），Bootstrap 暗色的 `.text-danger` 同样如此；要稳就用实心 Tag/按钮配白字。
+
+对比度不是口头承诺：`web/src/styles/theme.test.ts` 逐条断言，含"圆角两个模式一致""语义实心值两个模式一致、只有文字档随模式变"。侧栏标题色在 `BasicLayout` 里自己给死——侧栏恒为深色，亮色模式下继承来的是深色正文色，不给就看不见。
 
 ## 5. 开发指南
 

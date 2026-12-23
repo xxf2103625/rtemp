@@ -102,7 +102,10 @@ export default function Profile() {
                     cursor: "pointer",
                     borderRadius: "50%",
                     padding: 2,
-                    boxShadow: selected ? "0 0 0 2px #1677ff" : "0 0 0 1px rgba(0,0,0,0.1)",
+                    // 走 antd 的 CSS 变量，暗色下描边才不会是看不见的黑色
+                    boxShadow: selected
+                      ? "0 0 0 2px var(--ant-color-primary)"
+                      : "0 0 0 1px var(--ant-color-border-secondary)",
                   }}
                 >
                   <Avatar src={a} size={48} />

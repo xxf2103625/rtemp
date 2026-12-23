@@ -1,17 +1,19 @@
-/* 全局样式：仅承载 antd token 覆盖不到的装饰层；
-   antd cssVar 开启后，主题色板以 --ant-* 变量暴露，随算法自动切换 */
+/* 全局样式：只承载 antd token 覆盖不到的装饰层。色值与 styles/theme.ts 的
+   AdminLTE 4 色板同源（sky #127caf、indigo #6f60ea、teal #12827d、navy #1d2d4c），
+   antd cssVar 开着，能取到 --ant-* 的地方一律取变量，不重复写死。 */
 
 /* 页面底色必须落在 html/body 上：antd 的 --ant-* 变量作用域在组件包裹层，
-   body 取不到；不设则暗色主题下 body 默认白底 + 8px 外边距会露出一圈白边 */
+   body 取不到；不设则暗色主题下 body 默认白底 + 8px 外边距会露出一圈白边。
+   两个死值与 theme.ts 的 colorBgLayout 同值，改那边要改这里。 */
 html,
 body {
   margin: 0;
-  background: #f5f7fb;
+  background: #f8f9fa;
 }
 
 html[data-theme="dark"],
 html[data-theme="dark"] body {
-  background: #141414;
+  background: #16191d;
 }
 
 .app-logo-mark {
@@ -20,11 +22,11 @@ html[data-theme="dark"] body {
   height: 28px;
   align-items: center;
   justify-content: center;
-  border-radius: 8px;
+  border-radius: 6px;
   color: #fff;
   font-size: 15px;
   font-weight: 700;
-  background: linear-gradient(135deg, #2563eb, #7c3aed);
+  background: linear-gradient(135deg, #127caf, #6f60ea);
 }
 
 .login-bg {
@@ -34,20 +36,20 @@ html[data-theme="dark"] body {
   align-items: center;
   justify-content: center;
   background:
-    radial-gradient(1100px 560px at 15% 10%, rgba(37, 99, 235, 0.14), transparent 60%),
-    radial-gradient(900px 480px at 85% 90%, rgba(124, 58, 237, 0.12), transparent 60%),
-    var(--ant-color-bg-layout, #f5f7fb);
+    radial-gradient(1100px 560px at 15% 10%, rgba(18, 124, 175, 0.14), transparent 60%),
+    radial-gradient(900px 480px at 85% 90%, rgba(111, 96, 234, 0.12), transparent 60%),
+    var(--ant-color-bg-layout, #f8f9fa);
 }
 
 .login-card {
-  box-shadow: 0 24px 64px rgba(15, 23, 42, 0.16);
+  box-shadow: 0 24px 64px rgba(33, 37, 41, 0.16);
 }
 
 [data-theme="dark"] .login-bg {
   background:
-    radial-gradient(1100px 560px at 15% 10%, rgba(37, 99, 235, 0.24), transparent 60%),
-    radial-gradient(900px 480px at 85% 90%, rgba(124, 58, 237, 0.2), transparent 60%),
-    var(--ant-color-bg-layout, #0f1420);
+    radial-gradient(1100px 560px at 15% 10%, rgba(75, 163, 212, 0.2), transparent 60%),
+    radial-gradient(900px 480px at 85% 90%, rgba(111, 96, 234, 0.2), transparent 60%),
+    var(--ant-color-bg-layout, #16191d);
 }
 
 [data-theme="dark"] .login-card {
@@ -60,11 +62,12 @@ html[data-theme="dark"] body {
   height: 48px;
   align-items: center;
   justify-content: center;
-  border-radius: 12px;
+  border-radius: 8px;
   color: #fff;
   font-size: 22px;
 }
 
-.stat-icon-blue {
-  background: linear-gradient(135deg, #2563eb, #60a5fa);
+/* sky → teal：两支白字都过 4.5:1 的相邻冷色，配 AdminLTE 的 small-box 图标位 */
+.stat-icon-primary {
+  background: linear-gradient(135deg, #127caf, #12827d);
 }
