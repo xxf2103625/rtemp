@@ -15,12 +15,12 @@ import {
   Table,
   Tag,
   Timeline,
-  Tooltip,
   Typography,
   type TableProps,
 } from "antd";
 import { ArrowUpOutlined, LikeOutlined, MessageOutlined, StarOutlined } from "@ant-design/icons";
 import BatchTable from "../../src/components/BatchTable";
+import Hint from "../../src/components/Hint";
 import { Demo, Line, PreviewPage } from "./Kit";
 
 interface Row {
@@ -259,12 +259,16 @@ export default function DataDisplay() {
         </Empty>
       </Demo>
 
-      <Demo title="Image / Tooltip / Popover" used="components/ThemeToggle.tsx（Tooltip）">
+      <Demo
+        title="Image / Tooltip / Popover"
+        used="components/Hint.tsx（Tooltip 只在 hover:hover 的设备上挂载）"
+      >
         <Line align="start">
           <Image src="/avatars/a04.svg" width={72} height={72} />
-          <Tooltip title="悬停提示">
+          {/* 业务里不直接用裸 Tooltip：触屏点完没有 mouseleave，提示会永远挂着，走 Hint */}
+          <Hint title="悬停提示">
             <Button>Tooltip</Button>
-          </Tooltip>
+          </Hint>
           <Popover
             title="Popover 标题"
             content={

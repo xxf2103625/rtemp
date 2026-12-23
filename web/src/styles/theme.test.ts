@@ -255,9 +255,13 @@ describe("Alert 的底色与描边", () => {
 });
 
 describe("暗色的文字档与次要文字", () => {
-  it("五支文字档压在真正的容器 #273341 上过 4.5:1（不是只压 #212529）", () => {
+  it("五支文字档压在容器 #273341 与弹层 #2f3d4e 上都过 4.5:1（不是只压 #212529）", () => {
+    // 弹层是 Modal/Drawer/Popover 的 colorBgElevated，比卡片浅一档：只按卡片定档的话，
+    // 最暗的那支（dangerText）在弹窗里就掉到 4.14:1
     for (const [name, , bright] of semantics) {
-      expect(ratio(bright, "#273341"), `${name} 暗色文字档 ${bright} 压容器只有 ${ratio(bright, "#273341").toFixed(2)}:1`).toBeGreaterThanOrEqual(4.5);
+      for (const surface of ["#273341", "#2f3d4e"]) {
+        expect(ratio(bright, surface), `${name} 暗色文字档 ${bright} 压 ${surface} 只有 ${ratio(bright, surface).toFixed(2)}:1`).toBeGreaterThanOrEqual(4.5);
+      }
     }
   });
 

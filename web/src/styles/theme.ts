@@ -41,13 +41,15 @@ export const lte = {
   info: "#0dcaf0",
   // 暗色的文字档：Bootstrap 暗色 `*-text-emphasis` 的同一档位--色相角跟着种子
   // （sRGB/HSL 角，与实心面同族），HSL 明度从 0.70 起、饱和度收到 ≤ 0.62（再高就是霓虹灯），
-  // 不够就把明度往上推，直到压在**容器** #273341 上 ≥ 4.8:1。之前按 #212529 定的
-  // #3fa79f/#3fa877 压在真正的卡片色 #273341 上只有 4.3:1，差的就是这一档。
+  // 不够就把明度往上推，直到压在**容器** #273341 与**弹层** #2f3d4e（Modal/Drawer/Popover 的
+  // colorBgElevated，比卡片浅一档）上都 ≥ 4.8:1。之前按 #212529 定的 #3fa79f/#3fa877 压在真正
+  // 的卡片色 #273341 上只有 4.3:1，差的就是这一档；dangerText 也栽在只按卡片定档——它是五支里
+  // 最暗的一支，压卡片 4.80 刚好过，压弹层只剩 4.14，于是再提一档到 #e8969d（弹层 4.89）。
   skyText: "#83c3e2",
   tealText: "#83e2de",
   amberText: "#e2ba83",
   successText: "#83e2b6",
-  dangerText: "#e2838c",
+  dangerText: "#e8969d",
   // Bootstrap 5.3 的表面与描边
   lightLayout: "#f8f9fa", // gray-100 / body-tertiary
   lightBorder: "#dee2e6", // gray-200~300
@@ -342,9 +344,9 @@ export function adminlteTheme(mode: ThemeMode): ThemeConfig {
       Pagination: dark ? { itemActiveColor: lte.skyText, itemActiveColorHover: "#9ccfea" } : {},
       // danger 按钮同理：暗色下描边/文字/链接型 danger 的字读 colorError（暗色算法推出来是
       // #be303e），压在容器上只有 2.25:1，而这三型才是模板里 danger 的主用法（行内"删除"、
-      // 批量删除）。换成提亮档后实心那一型的底也跟着变亮（#e2838c），antd 给实心配的字仍是
-      // 白（colorTextLightSolid），白字压亮红只有 2.6:1，所以把 dangerColor 一并换成深墨
-      // （6.9:1）--Bootstrap 的 .btn-warning 也是亮底配深字。primary 反不过来：实心的
+      // 批量删除）。换成提亮档后实心那一型的底也跟着变亮（#e8969d），antd 给实心配的字仍是
+      // 白（colorTextLightSolid），白字压亮红只有 2.3:1，所以把 dangerColor 一并换成深墨
+      // （7.7:1）--Bootstrap 的 .btn-warning 也是亮底配深字。primary 反不过来：实心的
       // primary 才是主用法（#126c98 配白字 5.8:1 够用），动它等于把主按钮做成亮蓝。
       Button: dark
         ? {
@@ -354,6 +356,10 @@ export function adminlteTheme(mode: ThemeMode): ThemeConfig {
             dangerColor: "#2b1214",
           }
         : {},
+      // 校验错误文字（.ant-form-item-explain-error）读的是 colorError，不是 colorErrorText
+      // （form/style/index.js:244），暗色下 #dc3545 压卡片底只有 2.84:1。换提亮档；同一个 token
+      // 还算 labelRequiredMarkColor（:457），必填星号一并修好。
+      Form: dark ? { colorError: lte.dangerText } : {},
       // 标签：预设色（red/blue/...）与状态色（success/error/warning/processing）走同一套
       // 色阶，两个模式、四种变体（filled/outlined/solid）的字都压在 4.8:1 以上。
       // 状态标签的字直接读 colorX（antd 拿实心种子当文字用，亮色压在浅底上只有 3.9:1），

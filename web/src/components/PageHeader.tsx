@@ -1,4 +1,4 @@
-import { Typography } from "antd";
+import { Typography, theme as antdTheme } from "antd";
 import { useLocation } from "react-router";
 import { titleOf } from "../router/meta";
 
@@ -11,12 +11,17 @@ import { titleOf } from "../router/meta";
  */
 export default function PageHeader() {
   const { pathname } = useLocation();
+  const { token } = antdTheme.useToken();
   const title = titleOf(pathname);
   if (!title) return null;
 
   return (
     <header style={{ padding: "4px 0 16px" }}>
-      <Typography.Title level={3} style={{ margin: 0 }}>
+      {/*
+        每页主标题必须是 h1（AdminLTE 的 .app-content-header 也是 h1），读屏按标题导航时才
+        不会整页掉到第三级。字号写回 h3 那一档（fontSizeHeading3），只换语义不动外观。
+      */}
+      <Typography.Title level={1} style={{ margin: 0, fontSize: token.fontSizeHeading3 }}>
         {title}
       </Typography.Title>
     </header>

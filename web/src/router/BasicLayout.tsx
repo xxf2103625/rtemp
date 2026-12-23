@@ -44,7 +44,11 @@ const { Header, Sider, Content } = Layout;
  */
 /** 侧栏宽度：AdminLTE 的 --lte-sidebar-width；折叠档是它的 4.6rem */
 const SIDEBAR_W = 250;
+
 const SIDEBAR_MINI_W = 74;
+
+/** 抽屉的可访问名来源：品牌块（侧栏与抽屉互斥渲染，这个 id 不会重复） */
+const NAV_BRAND_ID = "app-nav-brand";
 
 export default function BasicLayout() {
   const user = useAuth((s) => s.user);
@@ -105,8 +109,9 @@ export default function BasicLayout() {
 
   const short = site?.short_name ?? "rtemp 后台";
   // compact（宽屏折叠态）只留字母块：AdminLTE 折叠时也是藏 .brand-text 的
-  const brand = (compact: boolean) => (
+  const brand = (compact: boolean, id?: string) => (
     <div
+      id={id}
       style={{
         height: 56,
         margin: "4px 8px",
@@ -139,7 +144,12 @@ export default function BasicLayout() {
         ...(import.meta.env.DEV ? ["/dev"] : []),
       ]}
       style={{ borderInlineEnd: "none" }}
-      onClick={({ key }) => navigate(key)}
+      // 抽屉里点完就地关掉：点的是"当前已经在这"的那一项时 pathname 没变，
+      // 光靠下面那个 effect 不会重跑，遮罩会一直盖在内容上
+      onClick={({ key }) => {
+        navigate(key);
+        setDrawerOpen(false);
+      }}
     />
   );
 
@@ -168,13 +178,18 @@ export default function BasicLayout() {
           size={SIDEBAR_W}
           closable={false}
           destroyOnHidden
+          // 面板是 role=dialog + aria-modal，但 antd 只在有 title 时才生成命名源
+          // （Drawer.js:65 ariaId = 有 title 才给），没 title 就是"无名对话框"，读屏只报
+          // "对话框"。这里不想要 header 那条分隔线，所以直接把品牌块的 id 当命名源传过去：
+          // antd 会原样转给 rc-drawer，最后落在 role=dialog 那层上。
+          aria-labelledby={NAV_BRAND_ID}
           styles={{
             // 菜单的 darkItemBg 是 transparent，底色由这层给，和常驻侧栏同一份
             body: { padding: 0, background: siderBg(mode) },
             mask: { background: "rgba(0, 0, 0, 0.2)" },
           }}
         >
-          {brand(false)}
+          {brand(false, NAV_BRAND_ID)}
           {menu}
         </Drawer>
       )}
@@ -200,6 +215,7 @@ export default function BasicLayout() {
                 type="text"
                 size="large"
                 aria-label="切换导航"
+                aria-expanded={wide ? !collapsed : drawer}
                 icon={<MenuOutlined />}
                 onClick={() => (wide ? setCollapsed((c) => !c) : setDrawerOpen(true))}
               />
