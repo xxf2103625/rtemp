@@ -2,7 +2,14 @@
 //!
 //! 为什么只管"到响应头就绪"：JSON 接口与上传回包都是 handler 里算完才返回的，
 //! 没有 SSE/流式接口，所以 `next.run(req)` 这个 future 就代表整个处理过程。
-//! 静态产物由 ServeDir 流式发送，这层只约束"打开文件到首字节"，不会砍断慢速下载。
+//!
+//! 挂在**会算不完**的那几组路由上（`api/mod.rs`：登录 + 登录态接口），不挂整站：
+//! `/api/health` 是常数时间、`/api/ready` 自带 500ms 探测超时、静态产物由 ServeDir
+//! 流式发送（挂上去只会砍断慢速下载，管不着真正的问题）。
+//! **上传是例外**，它用自己的预算（`api/upload.rs::UPLOAD_BUDGET`）：multipart 的
+//! body 读取发生在 handler 的 future 里，客户端上行时间全算进预算——实测 2 MB 在
+//! 120 KB/s 上行、3s 上限下 3.2 秒就回 50400，出厂的 10s 意味着上行慢于 ~200 KB/s
+//! 必挂，而前端给上传的预算是 120 秒（`web/src/api/http.ts` 的 `UPLOAD_TIMEOUT_MS`）。
 //!
 //! 与数据库侧的分工：`runtime.db_statement_timeout_secs` 在连接建立时
 //! `set statement_timeout`，管的是**单条 SQL**；这层管的是**整个请求**
@@ -12,6 +19,8 @@
 //! 超时是**丢弃** future，不是杀线程：连接被归还给 sqlx 池，服务端可能还在跑那条
 //! SQL——所以光有这层不够，PG 侧的 `statement_timeout` 才是真正把 CPU 收回来的一方。
 
+use std::time::Duration;
+
 use axum::extract::{Request, State};
 use axum::middleware::Next;
 use axum::response::Response;
@@ -19,10 +28,15 @@ use axum::response::Response;
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 
+/// 用配置里的 `request_timeout_secs` 包住这次处理（0 = 不限制）
 pub async fn layer(State(state): State<AppState>, req: Request, next: Next) -> AppResult<Response> {
-    let limit = state.config.request_timeout;
-    // 0 = 不限制。router() 里据此决定挂不挂这层，这里再兜一次：
-    // 挂上却把 0 当"0 毫秒超时"会让所有请求瞬间 504
+    enforce(state.config.request_timeout, req, next).await
+}
+
+/// 用给定的上限包住这次处理。配置那层用 `layer`，上传路由用
+/// `api/upload.rs::UPLOAD_BUDGET`，两处共用这一份超时与错误口径
+pub async fn enforce(limit: Duration, req: Request, next: Next) -> AppResult<Response> {
+    // 0 = 不限制。挂上却把 0 当"0 毫秒超时"会让所有请求瞬间 504
     if limit.is_zero() {
         return Ok(next.run(req).await);
     }

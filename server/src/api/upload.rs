@@ -14,7 +14,11 @@
 //! "上传后没保存"的孤儿文件与删号后的残留文件都不回收（模版阶段可接受，
 //! 要收就加一张 uploads 表记归属 + 定时清）。
 
-use axum::extract::{Multipart, State};
+use std::time::Duration;
+
+use axum::extract::{Multipart, Request, State};
+use axum::middleware::Next;
+use axum::response::Response;
 use serde_json::json;
 
 use crate::auth::guard::AuthUser;
@@ -43,6 +47,23 @@ fn sniff(buf: &[u8]) -> Option<(&'static str, &'static str)> {
 
 /// multipart 边界开销余量：让字段级的大小判断先触发，错误信息才有意义
 const BODY_SLACK: usize = 1024 * 1024;
+
+/// 上传自己的处理预算，**不吃** `runtime.request_timeout_secs`（默认 10 秒）。
+///
+/// 全局那层量的是"进来到响应头就绪"，而 multipart 的 body 是在 handler 的 future
+/// 里读的 ⇒ 客户端上行时间全算在预算内。实测：2 MB 按 120 KB/s 上行、上限 3 秒时
+/// 3.2 秒就回 50400（`curl --limit-rate 120k`），按出厂 10 秒算，上行慢于
+/// ~200 KB/s 就必挂。上传卡的是对方带宽，不是服务端 CPU（服务端只嗅探几个字节 +
+/// 落盘），拿墙钟去限制它没有意义。
+///
+/// 120 秒与前端 `web/src/api/http.ts` 的 `UPLOAD_TIMEOUT_MS` 对齐：客户端那时已经
+/// 放弃了，服务端再算完也没人收；再长也只是占着一条连接。
+pub const UPLOAD_BUDGET: Duration = Duration::from_secs(120);
+
+/// 给上传路由套 [`UPLOAD_BUDGET`]（而不是全局那 10 秒），错误口径与全局那层一致
+pub async fn budget_layer(req: Request, next: Next) -> AppResult<Response> {
+    crate::timeout::enforce(UPLOAD_BUDGET, req, next).await
+}
 
 /// 该接口应挂的 body 上限（router 里 `DefaultBodyLimit::max` 用）
 pub fn body_limit(max_mb: u32) -> usize {

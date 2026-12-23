@@ -35,6 +35,9 @@ ipnet = "2.12.3"
 
 [dev-dependencies]
 http-body-util = "0.1"
+# 只在测试里用来造"慢慢流进来的 body"（钉住上传不吃全局请求超时，见 api/mod.rs 的
+# upload_gets_its_own_budget）；运行态不依赖它
+tokio-stream = "0.1"
 
 # 部署用的 release 配置。lto=thin + codegen-units=1：跨 crate 内联，axum 这种
 # "每请求走一串小函数"的负载受益明显；full LTO 链接要几分钟，模板迭代不值。

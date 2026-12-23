@@ -51,13 +51,6 @@ pub fn router(state: AppState) -> Router {
             axum::routing::put(auth::change_password).layer(audit_layer.clone()),
         )
         .route("/auth/profile", axum::routing::put(auth::update_profile))
-        // 图片上传（头像）：body 上限按配置放宽，其余接口仍走 axum 默认 2MB
-        .route(
-            "/uploads",
-            post(upload::upload).layer(axum::extract::DefaultBodyLimit::max(upload::body_limit(
-                state.config.upload_max_mb,
-            ))),
-        )
         .route("/roles", get(meta::roles))
         .route("/dashboard/summary", get(meta::summary))
         .route("/dashboard/trend", get(meta::trend))
@@ -83,10 +76,30 @@ pub fn router(state: AppState) -> Router {
             get(biz_config::get).put(biz_config::put.layer(audit_layer.clone())),
         )
         .route("/audit-logs", get(audit::list))
-        .route_layer(auth_layer)
+        .route_layer(auth_layer.clone())
         .layer(guard::required_role(Role::Admin));
 
-    let authed = plain_authed.merge(admin_routes);
+    // 上传（头像）单独一组：body 上限按配置放宽（其余接口仍走 axum 默认 2MB），
+    // 且不吃全局请求超时，用自己的 120 秒预算——multipart 的 body 在 handler 里读，
+    // 客户端上行时间会全算进全局那 10 秒（api/upload.rs::UPLOAD_BUDGET）
+    let upload_routes = Router::new()
+        .route(
+            "/uploads",
+            post(upload::upload)
+                .layer(axum::extract::DefaultBodyLimit::max(upload::body_limit(
+                    state.config.upload_max_mb,
+                )))
+                .layer(axum::middleware::from_fn(upload::budget_layer)),
+        )
+        .route_layer(auth_layer.clone());
+
+    // 超时这层挂在"会算不完"的路由组上（登录 + 登录态接口），不挂整站，理由见
+    // src/timeout.rs。配 0 时 enforce 直接放行，所以这里无条件挂
+    let timeout_layer = axum::middleware::from_fn_with_state(state.clone(), crate::timeout::layer);
+    let authed = plain_authed
+        .merge(admin_routes)
+        .layer(timeout_layer.clone())
+        .merge(upload_routes);
 
     let app = Router::new()
         .route("/api/health", get(health::health))
@@ -96,10 +109,13 @@ pub fn router(state: AppState) -> Router {
         .route("/api/site", get(health::site))
         .route(
             "/api/auth/login",
-            post(auth::login).layer(axum::middleware::from_fn_with_state(
-                state.clone(),
-                auth::login_rate_limit,
-            )),
+            // 限流在最外（先把 argon2 挡在门外），超时在它里面包住真正的处理
+            post(auth::login)
+                .layer(timeout_layer)
+                .layer(axum::middleware::from_fn_with_state(
+                    state.clone(),
+                    auth::login_rate_limit,
+                )),
         )
         .nest("/api", authed)
         .layer(cors_layer(&state))
@@ -151,17 +167,8 @@ pub fn router(state: AppState) -> Router {
         tracing::warn!(dir = %state.config.static_dir, "static dir missing, serving API only");
         app.fallback(api_404_no_spa)
     };
-    // /api 处理超时（`runtime.request_timeout_secs`，默认 10s）。挂在 access **之内**
-    // （先注册的更靠内）：超时也必须留下一行 access，那条恰恰是最想看的那条。
-    // 配 0 时整层不挂（src/timeout.rs）
-    let app = if state.config.request_timeout.is_zero() {
-        app
-    } else {
-        app.layer(axum::middleware::from_fn_with_state(
-            state.clone(),
-            crate::timeout::layer,
-        ))
-    };
+    // 处理超时不在这里挂：它挂在会算不完的那几组路由上（上面 `authed` 与登录路由），
+    // 位置仍在 access 之内——超时也必须留下一行 access，那条恰恰是最想看的那条。
     // access log（`runtime.log.access`，默认开）：只在打开时挂这层，关掉时一个请求
     // 都不多走。位置选在 rid 各层**之内**（后面注册的层更靠外），响应回到这里时
     // `x-request-id` 已由 Propagate 写好，能一起记进这行；只记 /api/*，见 api/access.rs
@@ -354,7 +361,13 @@ mod http_tests {
 
     /// 内存仓储搭全量路由：钉死中间件层序、信封契约、跨资源约束（docs/AUTH.md §5）
     async fn app() -> (axum::Router, AppState) {
+        app_with(|_| {}).await
+    }
+
+    /// 同上，但允许改运行时配置：只有 HTTP 层才看得见的行为（超时这类）得这么搭
+    async fn app_with(tweak: impl FnOnce(&mut Config)) -> (axum::Router, AppState) {
         let (mut config, biz_defaults) = Config::load().unwrap();
+        tweak(&mut config);
         // 信任表塞一个回环段，让反代相关的 HTTP 测试能拿 127.0.0.1 当代理对端。
         // 其余测试注入的是 9.9.x.x，不在这段里，行为与出厂默认（谁都不信）一致
         config.trusted_proxies =
@@ -375,6 +388,63 @@ mod http_tests {
         );
         let app = router(state.clone());
         (app, state)
+    }
+
+    /// 慢慢流进来的 body：4 块、每块之间 sleep 50ms（测试运行时时间默认暂停，
+    /// 这里花的是虚拟时间，不真等 200ms）
+    fn slow_body() -> Body {
+        use tokio_stream::StreamExt as _;
+        let chunks = tokio_stream::iter(0..4u8).then(|_| async {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            Ok::<_, std::convert::Infallible>(axum::body::Bytes::from_static(
+                b"chunk-chunk-chunk\n",
+            ))
+        });
+        Body::from_stream(chunks)
+    }
+
+    /// 上传用自己的 120 秒预算，不吃全局 `request_timeout_secs`。
+    /// 全局上限调到 60ms，body 要 200ms 才流完：上传不该 504，同样慢的 JSON 接口
+    /// 必须还是 504——对照组放一起才钉得住，否则"这层压根没生效"也能让测试变绿。
+    /// 反证是真机测的：2 MB / 120 KB/s 上行在 3s 上限下 3.2 秒就 50400。
+    #[tokio::test]
+    async fn upload_gets_its_own_budget() {
+        let (app, state) =
+            app_with(|c| c.request_timeout = std::time::Duration::from_millis(60)).await;
+        let token = token_for(&state, "admin").await;
+
+        let up = app
+            .clone()
+            .oneshot(
+                Request::post("/api/uploads")
+                    .header("authorization", format!("Bearer {token}"))
+                    .header("content-type", "multipart/form-data; boundary=x")
+                    .body(slow_body())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_ne!(
+            up.status(),
+            StatusCode::GATEWAY_TIMEOUT,
+            "上传被全局 request_timeout 砍断了：客户端上行时间不该算进这层的预算"
+        );
+
+        let other = app
+            .oneshot(
+                Request::put("/api/auth/profile")
+                    .header("authorization", format!("Bearer {token}"))
+                    .header("content-type", "application/json")
+                    .body(slow_body())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            other.status(),
+            StatusCode::GATEWAY_TIMEOUT,
+            "对照组必须还是 504，否则上面那条断言什么都没钉住"
+        );
     }
 
     async fn token_for(state: &AppState, username: &str) -> String {
