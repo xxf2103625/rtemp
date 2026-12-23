@@ -9,6 +9,14 @@ export default defineConfig({
         target: "http://localhost:8080",
         changeOrigin: true,
       },
+      // 上传件（头像）由后端 ServeDir 提供，生产同源、dev 下必须一起代理过来。
+      // 漏了它的症状很难看懂：vite 对未知路径回 index.html，于是
+      // `<img src="/uploads/x.png">` 拿到的是 200 + text/html —— 没有 404、没有报错，
+      // 头像就是一片空白（antd Avatar 退回默认图标）。
+      "/uploads": {
+        target: "http://localhost:8080",
+        changeOrigin: true,
+      },
     },
   },
   build: {
