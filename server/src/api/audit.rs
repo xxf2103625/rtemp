@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use tracing::Instrument;
 use uuid::Uuid;
 
-use chrono::{DateTime, TimeZone, Utc};
+use chrono::{DateTime, Local};
 
 use crate::auth::guard::AuthUser;
 use crate::error::{AppError, AppResult};
@@ -70,7 +70,7 @@ pub async fn audit_layer(State(state): State<AppState>, req: Request, next: Next
 #[derive(Serialize)]
 struct AuditRow {
     id: i64,
-    created_at: chrono::DateTime<chrono::Utc>,
+    created_at: chrono::DateTime<chrono::Local>,
     actor_id: Option<Uuid>,
     actor_username: Option<String>,
     method: String,
@@ -108,19 +108,16 @@ fn blank(v: &Option<String>) -> Option<String> {
         .map(str::to_string)
 }
 
-/// 时间边界解析：RFC3339 原样用；`YYYY-MM-DD` 按 UTC 展开成整日的起点/终点，
+/// 时间边界解析：RFC3339 原样用（它自带偏移，落到哪个时区都不歧义）；`YYYY-MM-DD` 按
+/// **服务端本地日**展开成整日的起点/终点（`repo::local_day_bound`，与仪表盘趋势同一口径），
 /// 这样前端只选日期也不会漏掉当天的数据。
-fn parse_bound(raw: &str, end_of_day: bool) -> AppResult<DateTime<Utc>> {
+fn parse_bound(raw: &str, end_of_day: bool) -> AppResult<DateTime<Local>> {
     if let Ok(dt) = DateTime::parse_from_rfc3339(raw) {
-        return Ok(dt.with_timezone(&Utc));
+        return Ok(dt.with_timezone(&Local));
     }
     if let Ok(d) = chrono::NaiveDate::parse_from_str(raw, "%Y-%m-%d") {
-        let t = if end_of_day {
-            d.and_hms_nano_opt(23, 59, 59, 999_999_999)
-        } else {
-            d.and_hms_opt(0, 0, 0)
-        };
-        return Ok(Utc.from_utc_datetime(&t.expect("固定时刻恒合法")));
+        // 裸日期按**服务端本地日**展开成整日区间，与仪表盘趋势的分桶口径同源
+        return Ok(crate::repo::local_day_bound(d, end_of_day));
     }
     Err(AppError::BadRequest(format!(
         "时间 {raw} 看不懂，用 YYYY-MM-DD 或 2026-01-02T03:04:05Z"
@@ -236,19 +233,26 @@ mod filter_tests {
         );
     }
 
-    /// 只选日期时必须覆盖整个 UTC 日，否则"查当天"永远查不到当天的数据
+    /// 只选日期时必须覆盖**服务端本地**整个日历日（口径与 `repo::local_day_bound` 同源），
+    /// 否则"查当天"永远查不到当天的数据。断言按本地时区算，部署换 `TZ` 也不用改测试。
     #[test]
-    fn date_only_bounds_cover_whole_utc_day() {
+    fn date_only_bounds_cover_whole_local_day() {
         let f = build_filter(&q(None, None, None, Some("2026-05-01"), Some("2026-05-01"))).unwrap();
-        assert_eq!(f.from.unwrap().to_rfc3339(), "2026-05-01T00:00:00+00:00");
+        let d = chrono::NaiveDate::from_ymd_opt(2026, 5, 1).unwrap();
+        assert_eq!(f.from.unwrap(), crate::repo::local_day_bound(d, false));
+        assert_eq!(f.to.unwrap(), crate::repo::local_day_bound(d, true));
+        // 两端确实是"本地日的头与尾"，不是 UTC 日：显示成本地墙上时间应落在 5-01 当天
         assert_eq!(
-            f.to.unwrap().to_rfc3339(),
-            "2026-05-01T23:59:59.999999999+00:00"
+            f.from.unwrap().format("%Y-%m-%d %H:%M:%S").to_string(),
+            "2026-05-01 00:00:00"
         );
+        assert_eq!(f.to.unwrap().format("%Y-%m-%d %H").to_string(), "2026-05-01 23");
     }
 
+    /// RFC3339 带偏移时比较的是**瞬时**：换到哪个时区显示都不该改变语义，
+    /// 所以断言"等于同一瞬时"，而不是断言它被显示成 `+00:00` 还是 `+08:00`
     #[test]
-    fn rfc3339_offset_is_converted_to_utc() {
+    fn rfc3339_offset_keeps_the_instant() {
         let f = build_filter(&q(
             None,
             None,
@@ -257,7 +261,8 @@ mod filter_tests {
             None,
         ))
         .unwrap();
-        assert_eq!(f.from.unwrap().to_rfc3339(), "2026-05-01T00:00:00+00:00");
+        let same_instant = chrono::DateTime::parse_from_rfc3339("2026-05-01T00:00:00Z").unwrap();
+        assert_eq!(f.from.unwrap(), same_instant);
     }
 
     #[test]

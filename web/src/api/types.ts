@@ -73,7 +73,7 @@ export interface DashboardSummary {
   default_password_in_use: boolean;
 }
 
-/** GET /api/dashboard/trend 的一天（日期按 UTC，缺失日后端已补 0） */
+/** GET /api/dashboard/trend 的一天（日期是**服务端时区**的日历日，缺失日后端已补 0） */
 export interface TrendPoint {
   date: string; // YYYY-MM-DD
   new_users: number;

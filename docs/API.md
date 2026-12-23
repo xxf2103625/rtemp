@@ -198,7 +198,7 @@ interface UserRow {      // 列表行，比 UserMe 多 status/updated_at
             { "date": "2026-12-18", "new_users": 2, "events": 11 } ] }
 ```
 
-- `date`：`YYYY-MM-DD`，按 **UTC 日历日**切分（与数据库时区无关）。
+- `date`：`YYYY-MM-DD`，按**服务端进程时区**的日历日切分（`TZ` / `/etc/localtime`；库里存的是瞬时，只有算"哪天"时用到时区，见 [DB.md](DB.md) §3）。
 - `days` 数组**连续升序、末项是今天**，没有数据的日补 `0`，长度恰为 `days`。
 - `new_users`：当天创建的账号数；`events`：当天写入的审计日志条数（只有显式挂审计层的接口会记，见 [DB.md](DB.md) §9），因此长期为 `0` 是常态而非故障。
 
@@ -280,7 +280,7 @@ interface UserRow {      // 列表行，比 UserMe 多 status/updated_at
 | `actor` | 操作人用户名 | 子串、不区分大小写；`%`/`_` 按字面量（已转义） |
 | `method` | HTTP 方法 | 精确、大小写不敏感；非法值 → 40000 并在 msg 里列出可用方法 |
 | `path` | 路由路径 | 子串、不区分大小写 |
-| `from` / `to` | 时间闭区间 | RFC3339（`2026-12-22T16:00:00.000Z`）或 `YYYY-MM-DD`（按 UTC 展开成整日的起点/终点） |
+| `from` / `to` | 时间闭区间 | RFC3339（`2026-12-22T16:00:00.000Z`）或 `YYYY-MM-DD`（按**服务端本地日**展开成整日的起点/终点） |
 
 `total` 是**过滤后**的条数（前端据此算页数）。空串/纯空白当"没填"，不会把结果打成空集；`from > to` → 40000。
 → `data: { "list": [ AuditEntry ], "total": n }`
@@ -289,7 +289,7 @@ interface UserRow {      // 列表行，比 UserMe 多 status/updated_at
 // AuditEntry
 {
   "id": 1,
-  "created_at": "2026-12-22T10:00:00Z",
+  "created_at": "2026-12-22T18:00:00+08:00",  // 服务端时区的 RFC3339（DB.md §3）
   "actor_id": "uuid | null",        // 操作人账号可能已删除
   "actor_username": "admin | null", // 快照，删号后仍可读
   "method": "PUT",

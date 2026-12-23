@@ -65,19 +65,26 @@ fn is_unique_violation(e: &sqlx::Error) -> bool {
     )
 }
 
-/// 按 **UTC 日历日**分组的每日计数（`users` / `audit_log` 的 created_at 同构，故共用）。
-/// `at time zone 'utc'` 把 timestamptz 折成 UTC 的 date，与内存版的 `date_naive()` 对齐；
+/// 按**服务端本地日历日**分组的每日计数（`users` / `audit_log` 的 created_at 同构，故共用）。
 /// 升序、缺日不补（补 0 由 handler 做）。表名来自本文件常量，无外部输入。
 async fn daily_counts(
     pool: &PgPool,
     table: &str,
-    since: chrono::DateTime<chrono::Utc>,
+    since: chrono::DateTime<chrono::Local>,
 ) -> AppResult<Vec<(chrono::NaiveDate, u32)>> {
+    // 库里是 timestamptz（瞬时），`at time zone 'utc'` 折成 UTC 墙上时间，再加"服务端此刻
+    // 相对 UTC 的偏移"得到本地墙上时间，最后取日期。偏移当参数传进来，与 Rust 侧
+    // `trend_date`（`DateTime<Local>::date_naive()`）同源，不依赖数据库/服务器的 tzdata。
+    // 注意：偏移取的是 `since` 那一刻的，有夏令时的时区在切换日附近会差一小时，影响的只是
+    // 边界日的归属；要精确到命名时区得换 chrono-tz + 会话时区（docs/TODO.md 记了选型）。
+    let offset_secs = since.offset().local_minus_utc();
     let rows = sqlx::query(AssertSqlSafe(format!(
-        "select (created_at at time zone 'utc')::date as day, count(*)::bigint as n \
+        "select (created_at at time zone 'utc' + make_interval(secs => $2::int))::date as day, \
+         count(*)::bigint as n \
          from {table} where created_at >= $1 group by 1 order by 1"
     )))
     .bind(since)
+    .bind(offset_secs)
     .fetch_all(pool)
     .await?;
     rows.iter()
@@ -155,7 +162,7 @@ impl UserRepo for PgUserStore {
 
     async fn daily_new_since(
         &self,
-        since: chrono::DateTime<chrono::Utc>,
+        since: chrono::DateTime<chrono::Local>,
     ) -> AppResult<Vec<(chrono::NaiveDate, u32)>> {
         daily_counts(&self.pool, "users", since).await
     }
@@ -470,7 +477,7 @@ impl AuditStore for PgAuditStore {
 
     /// 分批删（每批 5000 行）：一次删掉几百万行会长时间持锁并留下等量死元组，
     /// 期间新审计插不进去。单轮最多 200 批（100 万行），剩下的下一小时接着删。
-    async fn purge_older_than(&self, cutoff: chrono::DateTime<chrono::Utc>) -> AppResult<u64> {
+    async fn purge_older_than(&self, cutoff: chrono::DateTime<chrono::Local>) -> AppResult<u64> {
         const BATCH: i64 = 5_000;
         const MAX_ROUNDS: u32 = 200;
         let mut total = 0u64;
@@ -496,7 +503,7 @@ impl AuditStore for PgAuditStore {
 
     async fn daily_events_since(
         &self,
-        since: chrono::DateTime<chrono::Utc>,
+        since: chrono::DateTime<chrono::Local>,
     ) -> AppResult<Vec<(chrono::NaiveDate, u32)>> {
         daily_counts(&self.pool, "audit_log", since).await
     }
@@ -682,7 +689,7 @@ mod pg_tests {
         let (list, total) = store
             .page(
                 &AuditFilter {
-                    to: Some(chrono::Utc::now() - chrono::TimeDelta::try_days(1).unwrap()),
+                    to: Some(chrono::Local::now() - chrono::TimeDelta::try_days(1).unwrap()),
                     ..f()
                 },
                 1,
@@ -731,7 +738,7 @@ mod pg_tests {
         .execute(&pool)
         .await
         .unwrap();
-        let cutoff = chrono::Utc::now() - chrono::TimeDelta::try_days(5).unwrap();
+        let cutoff = chrono::Local::now() - chrono::TimeDelta::try_days(5).unwrap();
         assert_eq!(store.purge_older_than(cutoff).await.unwrap(), 2);
         let (list, total) = store.page(&AuditFilter::default(), 1, 10).await.unwrap();
         assert_eq!(total, 1);

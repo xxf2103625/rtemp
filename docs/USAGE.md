@@ -347,6 +347,8 @@ RTP_JWT_SECRET=<强随机> ./target/release/rtemp-server
 
 单二进制即整站：`http://<host>:8080` 同时提供页面与 API，无跨域问题（此时 `RTP_CORS_ORIGINS` 可留空）。`RTP_STATIC_DIR` 指到别处的产物目录亦可。
 
+**服务端时区就是"哪一天"的口径**：库里存瞬时，Rust 侧用 `DateTime<Local>`，所以仪表盘趋势的分桶、审计日志里裸日期筛选（`from=2026-12-23`）展开的整日区间都跟进程时区走（选型见 DB.md §3）。部署时显式写死，别让它跟着宿主机的 `localtime` 漂：容器加 `-e TZ=Asia/Shanghai`，systemd 加 `Environment=TZ=Asia/Shanghai`。换时区不用迁数据，重启即生效。
+
 静态产物响应头由后端直接给好，不必再配 nginx：
 
 - **压缩**：最外层 `CompressionLayer`（gzip + brotli，级别 4）。实测整站首屏 12 个文件传输 351 kB（原文 ~1 MB）；级别不用各算法默认值（br 默认 11）是因为 300 kB 的 react chunk 压一次要 ~100ms CPU/请求。小响应由 tower-http 默认谓词跳过。
@@ -361,6 +363,7 @@ RTP_JWT_SECRET=<强随机> ./target/release/rtemp-server
 - [ ] 日志降噪：release 构建默认已是 `info`；要更静就 `RTP_LOG_CONSOLE_LEVEL=warn`（§3.2）
 - [ ] 需要留档就打开 `RTP_LOG_FILE=true` 并确认 `RTP_LOG_FILE_KEEP_DAYS`（默认 14 天）与磁盘水位；容器里也可以只留 stdout 交给平台采集。`file_dir` 默认 `./logs`（相对启动目录），换路径要指到持久化卷
 - [ ] 两条通道都开时同一份日志落两处：docker 要给 log driver 设 `--log-opt max-size=… --log-opt max-file=…`（json-file 默认无上限，只有文件那份会回收），或干脆 `RTP_LOG_CONSOLE=false` 只留文件。systemd 必须写 `WorkingDirectory=`（否则 cwd 是 `/`，`./logs` 会落在根分区），或直接用绝对路径 `RTP_LOG_FILE_DIR=/var/log/rtemp`
+- [ ] 服务端时区已显式指定（`TZ=Asia/Shanghai`），趋势图与审计裸日期筛选的"今天"由此决定（§6）
 - [ ] `RTP_DB_MAX_CONNECTIONS` 按实例数与 PG `max_connections` 核算（§3.1）
 - [ ] `RTP_UPLOAD_DIR` 指向持久化卷并纳入备份（上传的头像不在数据库里，只备库会丢图）；多实例共享上传要换共享存储或对象存储
 - [ ] 探针分开设：liveness 用 `GET /api/health`（不查库，库断了也 200），readiness 用 `GET /api/ready`（探库，失败 503 → LB 摘流量）。把 ready 当 liveness 会在数据库抖动时把好进程反复杀掉

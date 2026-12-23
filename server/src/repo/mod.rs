@@ -12,7 +12,7 @@ mod pg;
 pub use pg::{PgAuditStore, PgBizStore, PgUserStore, seed_users};
 
 use async_trait::async_trait;
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, Local, NaiveDate};
 use uuid::Uuid;
 
 use crate::auth::Role;
@@ -29,12 +29,12 @@ pub struct UserRec {
     pub roles: Vec<Role>,
     /// 1 启用 0 停用
     pub status: i8,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: DateTime<Local>,
+    pub updated_at: DateTime<Local>,
 }
 
 pub fn new_rec() -> UserRec {
-    let now = Utc::now();
+    let now = Local::now();
     UserRec {
         id: Uuid::nil(),
         username: String::new(),
@@ -106,6 +106,34 @@ pub(crate) fn random_avatar() -> String {
     AVATARS[i].to_string()
 }
 
+/// 「哪一天」的口径：**服务端进程时区**（`TZ` / `/etc/localtime`，容器里一般 `TZ=Asia/Shanghai`）。
+/// 库里存的是瞬时（`timestamptz`），Rust 侧统一 `DateTime<Local>`（sqlx 对 `DateTime<Tz>` 编解码
+/// 都映射到 `timestamptz`），所以 `date_naive()` 拿到的就是本地日，不需要任何换算。
+/// 部署时把服务端时区设成业务要看的时区即可（USAGE §6）。
+///
+/// 两个实现的分桶都必须走这里：内存版直接调 [`trend_date`]，PG 版把当前偏移当参数喂进
+/// SQL（`pg::daily_counts`），**改口径只能改这一处**。
+pub(crate) fn trend_date(ts: DateTime<Local>) -> NaiveDate {
+    ts.date_naive()
+}
+
+/// 本地日历日的边界时刻：`end_of_day=false` 给该日 00:00，`true` 给 23:59:59.999999999。
+/// 趋势窗口起点和审计日志的裸日期筛选共用（`api/audit.rs::parse_bound`）。
+/// 有夏令时的时区可能撞上"这个本地时刻不存在/有两个"（巴西历史上就在午夜切换）：
+/// 歧义取最早那个，不存在就退回同日 UTC 零点，总之不让接口 500。
+pub(crate) fn local_day_bound(day: NaiveDate, end_of_day: bool) -> DateTime<Local> {
+    let naive = if end_of_day {
+        day.and_hms_nano_opt(23, 59, 59, 999_999_999)
+    } else {
+        day.and_hms_opt(0, 0, 0)
+    }
+    .expect("固定时刻恒合法");
+    naive
+        .and_local_timezone(Local)
+        .earliest()
+        .unwrap_or_else(|| naive.and_utc().with_timezone(&Local))
+}
+
 /// 同 [`hash_password`]：CPU 密集的 argon2 校验跑在 `spawn_blocking` 里。
 pub(crate) async fn verify_password(password: String, hash: String) -> AppResult<bool> {
     tokio::task::spawn_blocking(move || verify_password_blocking(&password, &hash))
@@ -143,9 +171,10 @@ pub trait UserRepo: Send + Sync {
 
     async fn total(&self) -> AppResult<u64>;
 
-    /// 仪表盘趋势：`since`（含）之后按 **UTC 日期**分组的每日新增用户数。
-    /// 日期升序、缺日不补——补 0 与窗口对齐由 handler 做，两实现语义必须一致。
-    async fn daily_new_since(&self, since: DateTime<Utc>) -> AppResult<Vec<(NaiveDate, u32)>>;
+    /// 仪表盘趋势：`since`（含）之后按**服务端本地日历日**分组的每日新增用户数
+    /// （口径见 [`trend_date`]）。日期升序、缺日不补——补 0 与窗口对齐由 handler 做，
+    /// 两实现语义必须一致。
+    async fn daily_new_since(&self, since: DateTime<Local>) -> AppResult<Vec<(NaiveDate, u32)>>;
 
     /// 用户名冲突 → 40900（DB 唯一约束 / 内存索引兜底）。
     async fn insert(&self, rec: UserRec) -> AppResult<Uuid>;
@@ -212,15 +241,15 @@ pub struct AuditFilter {
     pub actor: Option<String>,
     pub method: Option<String>,
     pub path: Option<String>,
-    pub from: Option<DateTime<Utc>>,
-    pub to: Option<DateTime<Utc>>,
+    pub from: Option<DateTime<Local>>,
+    pub to: Option<DateTime<Local>>,
 }
 
 /// 审计读取项（含自增 id 与时间）。
 #[derive(Debug, Clone)]
 pub struct AuditEntry {
     pub id: i64,
-    pub created_at: DateTime<Utc>,
+    pub created_at: DateTime<Local>,
     pub actor_id: Option<Uuid>,
     pub actor_username: Option<String>,
     pub method: String,
@@ -246,9 +275,9 @@ pub trait AuditStore: Send + Sync {
 
     /// 删除 `cutoff` 之前的行，返回删除条数（审计保留期清理，见 src/retain.rs）。
     /// `retention_days = 0`（永久保留）由调用方拦下，不会以"极大 cutoff"的形式传进来。
-    async fn purge_older_than(&self, cutoff: chrono::DateTime<chrono::Utc>) -> AppResult<u64>;
+    async fn purge_older_than(&self, cutoff: chrono::DateTime<chrono::Local>) -> AppResult<u64>;
 
-    /// 仪表盘趋势：`since`（含）之后按 **UTC 日期**分组的每日审计事件数。
-    /// 与 [`UserRepo::daily_new_since`] 同一套语义（升序、缺日不补）。
-    async fn daily_events_since(&self, since: DateTime<Utc>) -> AppResult<Vec<(NaiveDate, u32)>>;
+    /// 仪表盘趋势：`since`（含）之后按**服务端本地日历日**分组的每日审计事件数。
+    /// 与 [`UserRepo::daily_new_since`] 同一套语义（本地日分桶、升序、缺日不补）。
+    async fn daily_events_since(&self, since: DateTime<Local>) -> AppResult<Vec<(NaiveDate, u32)>>;
 }

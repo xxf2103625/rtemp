@@ -13,7 +13,7 @@ use crate::biz_config::BizConfig;
 use crate::error::{AppError, AppResult};
 use crate::repo::{
     AuditEntry, AuditFilter, AuditRecord, AuditStore, BizStore, DUMMY_HASH, UserRec, UserRepo,
-    hash_password_blocking, new_rec, random_avatar, verify_password,
+    hash_password_blocking, new_rec, random_avatar, trend_date, verify_password,
 };
 
 #[derive(Default)]
@@ -102,15 +102,15 @@ impl UserRepo for MemUserStore {
         Ok(self.inner.read().unwrap().by_id.len() as u64)
     }
 
-    /// 与 PG 版一致：按 UTC 日历日分组、升序、缺日不补
+    /// 与 PG 版一致：按服务端本地日历日分组（`trend_date`）、升序、缺日不补
     async fn daily_new_since(
         &self,
-        since: chrono::DateTime<chrono::Utc>,
+        since: chrono::DateTime<chrono::Local>,
     ) -> AppResult<Vec<(NaiveDate, u32)>> {
         let mut by_day: BTreeMap<NaiveDate, u32> = BTreeMap::new();
         for rec in self.inner.read().unwrap().by_id.values() {
             if rec.created_at >= since {
-                *by_day.entry(rec.created_at.date_naive()).or_default() += 1;
+                *by_day.entry(trend_date(rec.created_at)).or_default() += 1;
             }
         }
         Ok(by_day.into_iter().collect())
@@ -143,7 +143,7 @@ impl UserRepo for MemUserStore {
                 rec.nickname = nickname.to_string();
                 rec.roles = roles.to_vec();
                 rec.status = status;
-                rec.updated_at = chrono::Utc::now();
+                rec.updated_at = chrono::Local::now();
                 Ok(true)
             }
             None => Ok(false),
@@ -161,7 +161,7 @@ impl UserRepo for MemUserStore {
             Some(rec) => {
                 rec.nickname = nickname.to_string();
                 rec.avatar = avatar.map(str::to_string);
-                rec.updated_at = chrono::Utc::now();
+                rec.updated_at = chrono::Local::now();
                 Ok(true)
             }
             None => Ok(false),
@@ -173,7 +173,7 @@ impl UserRepo for MemUserStore {
         match inner.by_id.get_mut(&id) {
             Some(rec) => {
                 rec.password_hash = password_hash.to_string();
-                rec.updated_at = chrono::Utc::now();
+                rec.updated_at = chrono::Local::now();
                 Ok(true)
             }
             None => Ok(false),
@@ -242,7 +242,7 @@ impl AuditStore for MemAuditStore {
             + 1;
         v.push(AuditEntry {
             id,
-            created_at: chrono::Utc::now(),
+            created_at: chrono::Local::now(),
             actor_id: rec.actor_id,
             actor_username: rec.actor_username,
             method: rec.method,
@@ -294,22 +294,22 @@ impl AuditStore for MemAuditStore {
         Ok((list, total))
     }
 
-    async fn purge_older_than(&self, cutoff: chrono::DateTime<chrono::Utc>) -> AppResult<u64> {
+    async fn purge_older_than(&self, cutoff: chrono::DateTime<chrono::Local>) -> AppResult<u64> {
         let mut v = self.entries.write().unwrap();
         let before = v.len();
         v.retain(|e| e.created_at >= cutoff);
         Ok((before - v.len()) as u64)
     }
 
-    /// 与 PG 版一致：按 UTC 日历日分组、升序、缺日不补
+    /// 与 PG 版一致：按服务端本地日历日分组（`trend_date`）、升序、缺日不补
     async fn daily_events_since(
         &self,
-        since: chrono::DateTime<chrono::Utc>,
+        since: chrono::DateTime<chrono::Local>,
     ) -> AppResult<Vec<(NaiveDate, u32)>> {
         let mut by_day: BTreeMap<NaiveDate, u32> = BTreeMap::new();
         for e in self.entries.read().unwrap().iter() {
             if e.created_at >= since {
-                *by_day.entry(e.created_at.date_naive()).or_default() += 1;
+                *by_day.entry(trend_date(e.created_at)).or_default() += 1;
             }
         }
         Ok(by_day.into_iter().collect())
@@ -335,8 +335,8 @@ mod tests {
             ip: None,
         };
         store.record(rec("/auth/password")).await.unwrap();
-        let past = chrono::Utc::now() - chrono::TimeDelta::try_minutes(1).unwrap();
-        let future = chrono::Utc::now() + chrono::TimeDelta::try_minutes(1).unwrap();
+        let past = chrono::Local::now() - chrono::TimeDelta::try_minutes(1).unwrap();
+        let future = chrono::Local::now() + chrono::TimeDelta::try_minutes(1).unwrap();
         // 未到期：一条不动
         assert_eq!(store.purge_older_than(past).await.unwrap(), 0);
         // 到期：删掉并从分页里消失
@@ -452,7 +452,7 @@ mod tests {
             0,
             "LIKE 元字符按字面量，不该通配"
         );
-        let future = chrono::Utc::now() + chrono::TimeDelta::try_minutes(1).unwrap();
+        let future = chrono::Local::now() + chrono::TimeDelta::try_minutes(1).unwrap();
         assert_eq!(
             page(
                 &store,

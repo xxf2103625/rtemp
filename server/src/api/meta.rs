@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use axum::Json;
 use axum::extract::{Extension, State};
-use chrono::{NaiveDate, TimeDelta, Utc};
+use chrono::{Local, NaiveDate, TimeDelta};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -68,16 +68,15 @@ pub async fn trend(
             "天数需为 {TREND_DAYS_MIN}~{TREND_DAYS_MAX}"
         )));
     }
-    let today = Utc::now().date_naive();
-    // 窗口起点取"最早那天"的 00:00 UTC，不是 `now - N*24h`：后者会切掉首日零点之后的
+    // "今天"按服务端进程时区算（部署时 TZ 设成业务要看的时区）：库里存的是瞬时，
+    // 只有"算哪天"这一步用到时区，所以 DateTime<Local> 的 date_naive() 就是答案。
+    let today = crate::repo::trend_date(Local::now());
+    // 窗口起点取"最早那天"的本地零点，不是 `now - N*24h`：后者会切掉首日零点之后的
     // 数据，图上第一天的点数会跟着请求时刻漂。
     let first = today
         .checked_sub_days(chrono::Days::new(u64::from(days) - 1))
         .expect("窗口至多 30 天，日期下溢不可能");
-    let since = first
-        .and_hms_opt(0, 0, 0)
-        .expect("固定时刻恒合法")
-        .and_utc();
+    let since = crate::repo::local_day_bound(first, false);
 
     let (new_users, events) = tokio::join!(
         state.users.daily_new_since(since),

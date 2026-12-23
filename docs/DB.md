@@ -62,6 +62,14 @@ create table biz_config (
 - `value` 存**全量 section**（读-改-写整段 upsert，单事务），不做键级 merge，避免部分写入的半套配置。
 - UI 编辑记录 `updated_by`，排查"谁改的"够用；完整审计另表规划，不混进配置表。外键 `on delete set null`（0002）：`save` 把每个 section 行的 `updated_by` 全刷成操作人，若沿用 NO ACTION，删掉"最后编辑过配置的用户"必然 FK 违反 → 500 且永远删不掉。
 
+### 时间类型：列 `timestamptz`，Rust 侧 `DateTime<Local>`
+
+- **列一律 `timestamptz`**：PG 存的是瞬时（微秒数，不带时区名），显示时才按会话 `TimeZone` 折算；`timestamp`（不带 tz）会把"没有时区"这件事写进数据里，跨时区部署直接错位，不用。
+- **Rust 侧一律 `chrono::DateTime<Local>`**（`UserRec` / `AuditEntry` / `AuditFilter` / 保留期 cutoff / 趋势窗口）。sqlx 0.9 对 `DateTime<Tz: TimeZone>` 的 `Type`/`Encode` 是泛型实现、`Decode` 只给了 `Utc` / `Local` / `FixedOffset` 三种（见 `sqlx-postgres/src/types/chrono/datetime.rs`），三者都映射 `timestamptz`，编解码时都折成同一个瞬时。选 `Local` 而不是 `Utc` 的理由只有一个：**"哪一天"跟着服务端进程时区走**，`date_naive()` 直接就是业务要看的日历日，不需要在每处查询里手写偏移。
+- **进程时区由部署决定**：`TZ` 环境变量或 `/etc/localtime`（本机就是 `CST+0800`；容器里 `TZ=Asia/Shanghai`）。同一个二进制换 TZ 重启，趋势图与审计裸日期筛选的口径一起变，数据本身不动。
+- **序列化**：`DateTime<Local>` 的 serde 输出是带偏移的 RFC3339（`2026-12-23T16:30:00.123+08:00`），前端 `dayjs` 直接解析并按浏览器时区显示；JWT 的 `iat`/`exp` 仍是 epoch 秒（`Utc::now().timestamp()`），那是瞬时不是日历，不参与本条约定。
+- **口径集中在一处**：`repo::trend_date`（分桶）与 `repo::local_day_bound`（裸日期区间），PG 侧把当前偏移当参数喂进 SQL（`pg::daily_counts` 的 `make_interval`），不依赖数据库 tzdata。夏令时地区在切换日附近会有一小时的边界误差，要精确到命名时区见 TODO.md「命名时区支持」。
+
 ## 4. 业务配置加载：DB 唯一事实源，YAML 只提供默认值
 
 ```

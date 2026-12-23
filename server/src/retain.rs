@@ -30,7 +30,7 @@ pub fn spawn(state: AppState) {
             let Some(delta) = chrono::TimeDelta::try_days(days as i64) else {
                 continue;
             };
-            let cutoff = chrono::Utc::now() - delta;
+            let cutoff = chrono::Local::now() - delta;
             match state.audit.purge_older_than(cutoff).await {
                 Ok(0) => {}
                 Ok(n) => {

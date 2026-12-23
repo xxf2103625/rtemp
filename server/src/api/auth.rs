@@ -34,7 +34,7 @@ pub struct UserMe {
     pub nickname: String,
     pub avatar: Option<String>,
     pub roles: Vec<Role>,
-    pub created_at: chrono::DateTime<chrono::Utc>,
+    pub created_at: chrono::DateTime<chrono::Local>,
 }
 
 impl From<&UserRec> for UserMe {

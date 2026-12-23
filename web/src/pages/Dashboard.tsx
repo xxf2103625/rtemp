@@ -110,7 +110,15 @@ export default function Dashboard() {
         </Col>
       </Row>
 
-      <Card title={`近 ${TREND_DAYS} 天`} variant="borderless">
+      <Card
+        title={`近 ${TREND_DAYS} 天`}
+        extra={
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            按服务器时区分日
+          </Typography.Text>
+        }
+        variant="borderless"
+      >
         {trendPending || !trend ? (
           <Skeleton active paragraph={{ rows: 4 }} />
         ) : (

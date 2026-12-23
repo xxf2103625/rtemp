@@ -21,8 +21,8 @@ struct UserRow {
     avatar: Option<String>,
     status: i8,
     roles: Vec<Role>,
-    created_at: chrono::DateTime<chrono::Utc>,
-    updated_at: chrono::DateTime<chrono::Utc>,
+    created_at: chrono::DateTime<chrono::Local>,
+    updated_at: chrono::DateTime<chrono::Local>,
 }
 
 impl From<&UserRec> for UserRow {

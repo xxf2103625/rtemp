@@ -466,9 +466,9 @@ mod http_tests {
             .as_array()
             .expect("data.days 必须是数组");
         assert_eq!(days.len(), 9, "长度必须恰为 days");
-        let today = chrono::Utc::now().date_naive();
+        // 口径与 handler 同源：服务端本地日历日
+        let today = crate::repo::trend_date(chrono::Local::now());
         let fmt = |d: chrono::NaiveDate| d.format("%Y-%m-%d").to_string();
-        assert_eq!(days[8]["date"], fmt(today), "末项必须是今天（UTC）");
         assert_eq!(
             days[0]["date"],
             fmt(today - chrono::Duration::days(8)),

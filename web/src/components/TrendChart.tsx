@@ -3,7 +3,7 @@ import { useResolvedTheme } from "../store/theme";
 import type { TrendPoint } from "../api/types";
 
 /**
- * 仪表盘趋势折线（新增用户 / 审计事件，按 UTC 日期）。
+ * 仪表盘趋势折线（新增用户 / 审计事件，按服务端时区的日历日，前端不再折算）。
  *
  * 单独成文件只为切 chunk：Dashboard 里是 `lazy(() => import(...))`，@ant-design/charts
  * 及其底层的 G2 落进这个异步 chunk，不进首屏 bundle。配色不写死，交给 G2 的
