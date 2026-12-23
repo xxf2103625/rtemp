@@ -22,8 +22,10 @@ import {
 import { Outlet, useLocation, useNavigate } from "react-router";
 import { useSite, useSiteTitle } from "../api/biz";
 import { allows } from "../auth/role";
+import { titleOf } from "./meta";
 import ChangePasswordModal from "../components/ChangePasswordModal";
 import Hint from "../components/Hint";
+import PageHeader from "../components/PageHeader";
 import ThemeToggle from "../components/ThemeToggle";
 import { siderBg } from "../styles/theme";
 import { logout, useAuth } from "../store/auth";
@@ -71,17 +73,18 @@ export default function BasicLayout() {
   const canAdmin = allows(roles, "admin");
 
   const items: MenuProps["items"] = [
-    { key: "/dashboard", icon: <DashboardOutlined />, label: "仪表盘" },
+    // 文案与页面标题区同源，见 router/meta.ts
+    { key: "/dashboard", icon: <DashboardOutlined />, label: titleOf("/dashboard") },
     ...(canAdmin
       ? [
           {
             key: "/system",
             icon: <SettingOutlined />,
-            label: "系统管理",
+            label: titleOf("/system"),
             children: [
-              { key: "/system/users", label: "用户管理" },
-              { key: "/system/biz-config", label: "业务配置" },
-              { key: "/system/audit-logs", label: "审计日志" },
+              { key: "/system/users", label: titleOf("/system/users") },
+              { key: "/system/biz-config", label: titleOf("/system/biz-config") },
+              { key: "/system/audit-logs", label: titleOf("/system/audit-logs") },
             ],
           },
         ]
@@ -221,6 +224,7 @@ export default function BasicLayout() {
           </Space>
         </Header>
         <Content style={{ margin: wide ? 24 : 12 }}>
+          <PageHeader />
           {/* 路由级分包（router/index.tsx）的兜底：切页时短暂 loading */}
           <Suspense fallback={<Spin style={{ marginTop: 96 }} />}>
             <Outlet />

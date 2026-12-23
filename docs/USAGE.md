@@ -259,15 +259,29 @@ rtemp/
 
 表格另有一处窄屏兜底：`components/BatchTable.tsx` 默认给 `scroll={{ x: "max-content" }}`（等价 AdminLTE 的 `.table-responsive`）。不兜的话 390px 下用户管理页有 331px 列宽被裁掉又不可横向滚动，最后的操作列根本够不到；页面自己传了 `scroll` 就以页面为准。
 
+### 页面标题区与面包屑
+
+对齐 AdminLTE 4 的 `.app-content-header`：左边页面标题，右边面包屑（首页 → 上级分组 → 当前页），窄屏放不下时面包屑整块换行到标题下方。它由 `components/PageHeader` 渲染、挂在 `BasicLayout` 的 `<Outlet />` 上方，**业务页不用各自写**，加页面只要在 `router/meta.ts` 登记一行：
+
+```diff web/src/router/meta.ts
++  "/system/roles": { title: "角色管理", parent: "/system" },
+```
+
+- 标题与上级只有这一份来源：侧栏菜单的文案也走 `titleOf()`，改一处两边同步；
+- `parent` 指分组路径（`/system` 这类没有路由的条目），面包屑里只显示文字不给链接；唯一带链接的是第一级「首页」（站内 `<Link>`，不整页刷新）；
+- 当前页就是首页时不摆面包屑——只剩孤零零一级没有信息量；
+- 没登记的路径（404 页、组件预览的 `/dev/*`）整块不渲染，`crumbsFor()` 返回 `null`。
+
 ## 5. 开发指南
 
 ### 加页面（前端）
 
-1. `pages/` 下新建组件（默认导出）；路由经 `router/index.tsx` 的 `page()` 注册即自带 `errorElement` 兜底（`RouteError`）——页面渲染抛错只替换内容区，布局与菜单保持可用，懒加载 chunk 因部署换代拉不到时提示重新加载；
+1. `pages/` 下新建组件（默认导出）；路由经 `router/index.tsx` 的 `page()` 注册即自带 `errorElement` 兜底（`RouteError`）——页面渲染抛错只替换内容区，布局与菜单保持可用，懒加载 chunk 因部署换代拉不到时提示重新加载，页面标题区自动有；
 2. `router/index.tsx` 的布局子路由注册 path——布局子路由统一走 `lazy(() => import(...))` 做路由级分包（首屏不下发该页的 antd 组件），Suspense 兜底已在 `BasicLayout` 的 `<Outlet />` 上；`/login` 与 `*` 保持静态导入（首屏/兜底不该多一次往返）。
-3. `router/BasicLayout.tsx` 的 `items` 加菜单项，需要角色门槛的用 `allows(roles, "admin")` 控制显隐；
-4. 按钮级权限包 `<Auth roles={["admin"]}>`；
-5. 表格默认直接用 antd `Table`；要批量启停/删除就把组件换成 `BatchTable` 并传 `batchActions`（见 §4「批量操作」），不传就没有勾选列。
+3. `router/meta.ts` 登记标题与上级（页面标题区与面包屑靠它，见 §4）；
+4. `router/BasicLayout.tsx` 的 `items` 加菜单项（文案用 `titleOf(path)`，别再手打一遍），需要角色门槛的用 `allows(roles, "admin")` 控制显隐；
+5. 按钮级权限包 `<Auth roles={["admin"]}>`；
+6. 表格默认直接用 antd `Table`；要批量启停/删除就把组件换成 `BatchTable` 并传 `batchActions`（见 §4「批量操作」），不传就没有勾选列（窄屏的横向滚动它已经兜好了）。
 
 ### 组件预览（仅开发模式）
 
