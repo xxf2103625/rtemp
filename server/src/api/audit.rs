@@ -246,7 +246,10 @@ mod filter_tests {
             f.from.unwrap().format("%Y-%m-%d %H:%M:%S").to_string(),
             "2026-05-01 00:00:00"
         );
-        assert_eq!(f.to.unwrap().format("%Y-%m-%d %H").to_string(), "2026-05-01 23");
+        assert_eq!(
+            f.to.unwrap().format("%Y-%m-%d %H").to_string(),
+            "2026-05-01 23"
+        );
     }
 
     /// RFC3339 带偏移时比较的是**瞬时**：换到哪个时区显示都不该改变语义，
