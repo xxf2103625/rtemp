@@ -71,3 +71,11 @@ html[data-theme="dark"] body {
 .stat-icon-primary {
   background: linear-gradient(135deg, #127caf, #12827d);
 }
+
+/* 暗色的实心状态标签：theme.ts 把状态色的字换成了提亮档（filled/outlined 靠它才过 4.5:1），
+   于是实心档的底也变成浅色，而 antd 给 .ant-tag-solid 一律配白字（只有 1.5:1）。
+   antd 没有分开这两者的 token，只能在这里把暗色实心状态标签的字换成深墨（≥6:1）。
+   预设色（red/blue/...）的实心底仍是种子，白字本来就够，不受这条影响。 */
+[data-theme="dark"] .ant-tag-solid:is(.ant-tag-success, .ant-tag-error, .ant-tag-warning, .ant-tag-processing) {
+  color: #1b1f24;
+}

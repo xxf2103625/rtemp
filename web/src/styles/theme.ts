@@ -39,15 +39,15 @@ export const lte = {
   warning: "#ffc107",
   danger: "#dc3545",
   info: "#0dcaf0",
-  // 暗色下的文字档：同色相提亮到压在 #212529 上仍 ≥ 4.5:1。
-  // 注意 antd 的暗色算法还会把 colorLink/colorPrimaryText 再压暗一档
-  // （给 #4ba3d4 实际渲染出 #438eb7，只剩 4.25:1），所以这里的值是照着
-  // **渲染结果**定的：#6cbcee 渲染后仍稳过 4.5:1。
-  skyText: "#6cbcee",
-  tealText: "#3fa79f",
-  amberText: "#d0913a",
-  successText: "#3fa877",
-  dangerText: "#e4606d",
+  // 暗色的文字档：Bootstrap 暗色 `*-text-emphasis` 的同一档位--色相角跟着种子
+  // （sRGB/HSL 角，与实心面同族），HSL 明度从 0.70 起、饱和度收到 ≤ 0.62（再高就是霓虹灯），
+  // 不够就把明度往上推，直到压在**容器** #273341 上 ≥ 4.8:1。之前按 #212529 定的
+  // #3fa79f/#3fa877 压在真正的卡片色 #273341 上只有 4.3:1，差的就是这一档。
+  skyText: "#83c3e2",
+  tealText: "#83e2de",
+  amberText: "#e2ba83",
+  successText: "#83e2b6",
+  dangerText: "#e2838c",
   // Bootstrap 5.3 的表面与描边
   lightLayout: "#f8f9fa", // gray-100 / body-tertiary
   lightBorder: "#dee2e6", // gray-200~300
@@ -104,7 +104,7 @@ const menuOnNavy = {
  *    "往白里兑"，也就是人给这支颜色起的名字（红/琥珀/青/绿），淡下来仍是同一档语义。
  * 2. **彩度三档递增**：色块最低（只够读出是哪档语义）、边框居中（负责边界可读）、图标
  *    最高（暗色下把 Alert 作用域里的 `colorX` 换成提亮档，实心种子压在自己的色块上只有
- *    2.2~2.4:1，换完 3.2~3.9:1）。正文沿用 antd 的 `colorText`：亮 13.5:1、暗 7.5:1。
+ *    2.2~2.4:1，换完 4.0~6.8:1）。正文沿用 antd 的 `colorText`：亮 13.5:1、暗 7.5:1。
  * 3. **暗色的"加色"是提亮不是压暗**，所以 Alert 底恒比它所在的容器亮一档（对页面底
  *    1.65~1.74:1），不再往容器里挖洞。
  */
@@ -122,6 +122,115 @@ const alertTint = {
     error: { bg: "#573534", border: "#895151" },
   },
 } as const;
+
+/**
+ * antd 的 13 支预设色种子（`<Tag color="red">` 那批）。名字必须和 antd 的 PresetColors 对得上，
+ * 换的就是这里；volcano 在 AdminLTE 里没有对应色，留 antd 的那支。
+ */
+const presetSeeds = {
+  red: lte.danger,
+  volcano: "#d9480f",
+  orange: lte.orange,
+  gold: lte.amber,
+  yellow: lte.warning,
+  lime: lte.olive,
+  green: lte.success,
+  cyan: lte.teal,
+  blue: lte.sky,
+  geekblue: lte.indigo,
+  purple: lte.violet,
+  magenta: lte.fuchsia,
+  pink: lte.pink,
+} as const;
+
+/** HSL <-> hex：淡出与加深只动明度和饱和度，色相角跟着种子（alertTint 的第 1 条讲究） */
+function hslOf(hex: string) {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const d = max - min;
+  if (!d) return { h: 0, s: 0, l: max };
+  const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return { h: (((h * 60) % 360) + 360) % 360, s: d / (1 - Math.abs(max + min - 1)), l: (max + min) / 2 };
+}
+
+function hslHex(h: number, s: number, l: number) {
+  const c = (1 - Math.abs(2 * l - 1)) * s;
+  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+  const m = l - c / 2;
+  const seg: [number, number, number][] = [[c, x, 0], [x, c, 0], [0, c, x], [0, x, c], [x, 0, c], [c, 0, x]];
+  const [r, g, b] = seg[Math.floor((((h % 360) + 360) % 360) / 60) % 6];
+  return "#" + [r + m, g + m, b + m].map((v) => Math.round(Math.min(1, Math.max(0, v)) * 255).toString(16).padStart(2, "0")).join("");
+}
+
+const wcagLum = (hex: string) => {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+const onBg = (fg: string, bg: string) => {
+  const [x, y] = [wcagLum(fg), wcagLum(bg)].sort((m, n) => n - m);
+  return (x + 0.05) / (y + 0.05);
+};
+
+/**
+ * 标签色阶：一支种子算出 底 / 边 / 字 三档。antd 自己那套是从种子的 palette[1]/[3]/[7] 取的，
+ * 而 AdminLTE 这批种子又暗又灰（green #198754 的 palette[1] 是 #bbc7bf 那种灰绿），淡出来
+ * 正是"脏"；文字用 palette[7] 压在浅底上只有 3.4~4.3:1。所以按 Alert 那套层级重算：
+ *
+ * | 档 | 亮色 | 暗色 |
+ * | --- | --- | --- |
+ * | 底 | HSL 明度 0.955 | 0.13 |
+ * | 边 | 0.87 | 0.26 |
+ * | 字 | 从 0.36 起往下压，直到对底色 ≥ 4.8:1 | 从 0.70 起往上提，同上 |
+ *
+ * 饱和度按种子收在 0.30~0.62（亮色的字放到 0.45~0.80，否则压到那么暗就糊成一团黑）。
+ * 标签的底比 Alert 的底暗得多（0.13 vs 0.37）是有意的：Alert 是块，要浮在容器上；标签是片，
+ * 底越暗，同色相的字越有地方站。实心标签不在这套里，直接用种子配白字（种子本来就是按
+ * 白字 ≥ 4.5:1 挑的）。
+ */
+function tagScale(seed: string, dark: boolean) {
+  const { h, s } = hslOf(seed);
+  const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+  const bgS = clamp(s, 0.3, dark ? 0.55 : 0.6);
+  let bgL = dark ? 0.13 : 0.955;
+  let bg = hslHex(h, bgS, bgL);
+  // 黄色一族在同一个 HSL 明度下亮得多（yellow 的 HSL 0.13 压不过容器），继续压暗到分得开
+  while (dark && onBg(bg, "#273341") < 1.12 && bgL > 0.04) {
+    bgL -= 0.005;
+    bg = hslHex(h, bgS, bgL);
+  }
+  const border = hslHex(h, clamp(s, 0.3, dark ? 0.55 : 0.68), dark ? 0.26 : 0.87);
+  let text = hslHex(h, clamp(s, dark ? 0.3 : 0.45, dark ? 0.62 : 0.8), dark ? 0.7 : 0.36);
+  for (let step = 0; step < 120 && onBg(text, bg) < 4.8; step++) {
+    const l = (dark ? 0.7 : 0.36) + (dark ? 1 : -1) * 0.005 * (step + 1);
+    if (l < 0.1 || l > 0.88) break;
+    text = hslHex(h, clamp(s, dark ? 0.3 : 0.45, dark ? 0.62 : 0.8), l);
+  }
+  return { bg, border, text };
+}
+
+/**
+ * 预设标签的 token 补丁。antd 的预设标签读 `red1`（底）/`red3`（边）/`red6`（实心底）/`red7`（字），
+ * 这几档在色板表里、不在 AliasToken 类型里，所以整块断言一次。
+ */
+function presetTagTokens(dark: boolean) {
+  const patch: Record<string, string> = {};
+  for (const [name, seed] of Object.entries(presetSeeds)) {
+    const t = tagScale(seed, dark);
+    // 实心档 antd 只配白字（colorTextLightSolid），yellow 这类亮种子压不住，同色相压暗到配得上白字
+    const { h, s, l } = hslOf(seed);
+    let solid: string = seed;
+    for (let lv = l; onBg("#ffffff", solid) < 4.5 && lv > 0.1; lv -= 0.01) {
+      solid = hslHex(h, s, lv);
+    }
+    patch[`${name}1`] = t.bg;
+    patch[`${name}3`] = t.border;
+    patch[`${name}6`] = solid;
+    patch[`${name}7`] = t.text;
+  }
+  return patch as NonNullable<NonNullable<ThemeConfig["components"]>["Tag"]>;
+}
 
 export function adminlteTheme(mode: ThemeMode): ThemeConfig {
   const dark = mode === "dark";
@@ -156,6 +265,18 @@ export function adminlteTheme(mode: ThemeMode): ThemeConfig {
       colorBgLayout: dark ? "#16191d" : lte.lightLayout,
       colorBorder: dark ? lte.darkBorder : lte.lightBorder,
       colorBorderSecondary: dark ? "rgba(255, 255, 255, 0.1)" : lte.lightBorderSoft,
+      // 预设色板的种子换成 AdminLTE 的对应色（antd 默认 blue #1677ff、green #52c41a、
+      // red #cf1322 跟上面的语义色是两套色相，同一页里"红"会出现两种红）。
+      // 标签用到的 1/3/6/7 四档另算，见 presetTagTokens。
+      ...presetSeeds,
+      // 次要文字：antd 用 45% 不透明度，Bootstrap 的 --bs-secondary-color 是 75%。45% 压在
+      // 容器上只有 2.7:1（亮）/ 3.8:1（暗），而 Statistic 标题、Form 说明文字、Empty 描述、
+      // Result 副标题全是它，整页像蒙了层灰。占位符按 Bootstrap 的 tertiary 提到 65%。
+      colorTextDescription: dark ? "rgba(248, 249, 250, 0.75)" : "rgba(33, 37, 41, 0.75)",
+      colorTextPlaceholder: dark ? "rgba(248, 249, 250, 0.65)" : "rgba(33, 37, 41, 0.65)",
+      // 禁用态同理：antd 用 25%（"批量启用"没选中行时像被擦掉），Bootstrap 是整个控件
+      // opacity .65。取 50%：仍然明显比可用态淡，但读得出来（4:1 上下，禁用态本来豁免 WCAG）
+      colorTextDisabled: dark ? "rgba(248, 249, 250, 0.5)" : "rgba(33, 37, 41, 0.5)",
       // 圆角：Bootstrap 的 .375rem / .5rem / .25rem / .125rem
       borderRadius: 6,
       borderRadiusLG: 8,
@@ -189,7 +310,7 @@ export function adminlteTheme(mode: ThemeMode): ThemeConfig {
         colorErrorBg: tint.error.bg,
         colorErrorBorder: tint.error.border,
         // 暗色下图标换成同色相提亮档：实心种子色压在自己的色块上只有 2.2~2.4:1，
-        // 提亮档 3.2~3.9:1（非文字元素按 3:1 要求）
+        // 提亮档 4.0~6.8:1（非文字元素按 3:1 要求）
         ...(dark
           ? {
               colorWarning: lte.amberText,
@@ -199,6 +320,51 @@ export function adminlteTheme(mode: ThemeMode): ThemeConfig {
             }
           : {}),
       },
+      // 暗色下算法会把 colorPrimary 再压暗一档（sky→#126c98）：当实心面配白字没问题
+      // （5.0:1），当**文字**用就不够（分页当前页 2.2:1）。分页那一格是纯文字，换提亮档。
+      Pagination: dark ? { itemActiveColor: lte.skyText, itemActiveColorHover: "#9ccfea" } : {},
+      // danger 按钮同理：暗色下描边/文字/链接型 danger 的字读 colorError（暗色算法推出来是
+      // #be303e），压在容器上只有 2.25:1，而这三型才是模板里 danger 的主用法（行内"删除"、
+      // 批量删除）。换成提亮档后实心那一型的底也跟着变亮（#e2838c），antd 给实心配的字仍是
+      // 白（colorTextLightSolid），白字压亮红只有 2.6:1，所以把 dangerColor 一并换成深墨
+      // （6.9:1）--Bootstrap 的 .btn-warning 也是亮底配深字。primary 反不过来：实心的
+      // primary 才是主用法（#126c98 配白字 5.8:1 够用），动它等于把主按钮做成亮蓝。
+      Button: dark
+        ? {
+            colorError: lte.dangerText,
+            colorErrorHover: "#ec9ea6",
+            colorErrorActive: "#d97d86",
+            dangerColor: "#2b1214",
+          }
+        : {},
+      // 标签：预设色（red/blue/...）与状态色（success/error/warning/processing）走同一套
+      // 色阶，两个模式、四种变体（filled/outlined/solid）的字都压在 4.8:1 以上。
+      // 状态标签的字直接读 colorX（antd 拿实心种子当文字用，亮色压在浅底上只有 3.9:1），
+      // 所以这里连 colorX 一起换。副作用是实心状态标签的底也变成这一档：亮色档本来就是深色，
+      // antd 配的白字正好；暗色档是浅色，白字只有 1.5:1，由 global.css 里那条规则换成深墨
+      // （antd 没有能分开这两者的 token，.ant-tag-solid 一律配 colorTextLightSolid）。
+      Tag: (() => {
+        const st = (seed: string) => tagScale(seed, dark);
+        const warn = st(lte.amber);
+        const info = st(lte.teal);
+        const ok = st(lte.success);
+        const bad = st(lte.danger);
+        return {
+          ...presetTagTokens(dark),
+          colorWarningBg: warn.bg,
+          colorWarningBorder: warn.border,
+          colorWarning: warn.text,
+          colorInfoBg: info.bg,
+          colorInfoBorder: info.border,
+          colorInfo: info.text,
+          colorSuccessBg: ok.bg,
+          colorSuccessBorder: ok.border,
+          colorSuccess: ok.text,
+          colorErrorBg: bad.bg,
+          colorErrorBorder: bad.border,
+          colorError: bad.text,
+        };
+      })(),
     },
   };
 }

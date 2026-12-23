@@ -148,6 +148,51 @@ describe("AdminLTE 色板", () => {
   });
 });
 
+const presetNames = ["red", "volcano", "orange", "gold", "yellow", "lime", "green", "cyan", "blue", "geekblue", "purple", "magenta", "pink"];
+const tagTokens = (mode: "light" | "dark") => adminlteTheme(mode).components!.Tag as unknown as Record<string, string>;
+
+describe("标签色阶", () => {
+  it.each(presetNames)("%s：标签字压在标签底上过 4.8:1，实心档存在可读字色", (name) => {
+    for (const mode of ["light", "dark"] as const) {
+      const t = tagTokens(mode);
+      const [bg, text, solid] = [`${name}1`, `${name}7`, `${name}6`].map((k) => t[k]);
+      expect(ratio(text, bg), `${mode} ${name} 的字 ${text} 压在 ${bg} 上只有 ${ratio(text, bg).toFixed(2)}:1`).toBeGreaterThanOrEqual(4.8);
+      // 实心档 antd 只配白字（colorTextLightSolid），所以种子该压得住白字；亮种子由 presetTagTokens
+      // 同色相压暗。volcano 是唯一没有 AdminLTE 对应色、留 antd 原值的一支，本来就 4.3:1
+      if (name !== "volcano") {
+        expect(ratio("#ffffff", solid), `${mode} ${name} 的实心底 ${solid} 配白字只有 ${ratio("#ffffff", solid).toFixed(2)}:1`).toBeGreaterThanOrEqual(4.5);
+      }
+      // 淡出的色相仍跟着种子（同 Alert 那条规则）
+      expect(hueDist(bg, solid), `${mode} ${name} 的底 ${bg} 与种子 ${solid} 不同色相`).toBeLessThanOrEqual(12);
+    }
+  });
+
+  it("状态标签与预设标签同一层级：success 的底就是 green 预设的底", () => {
+    for (const mode of ["light", "dark"] as const) {
+      const t = tagTokens(mode);
+      expect(t.colorSuccessBg).toBe(t.green1);
+      expect(t.colorErrorBg).toBe(t.red1);
+      expect(t.colorWarningBg).toBe(t.gold1);
+      expect(t.colorInfoBg).toBe(t.cyan1);
+      expect(t.colorSuccess).toBe(t.green7);
+      // 实心状态标签的字：亮色档是深色底配白字（antd 默认就是），暗色档是浅色底配深墨
+      // （global.css 里那条 .ant-tag-solid:is(...) 规则）
+      const ink = mode === "dark" ? lte.darkBase : "#ffffff";
+      for (const key of ["colorError", "colorSuccess", "colorWarning", "colorInfo"] as const) {
+        expect(ratio(ink, t[key]), `${mode} 实心状态标签 ${key}=${t[key]} 配 ${ink} 只有 ${ratio(ink, t[key]).toFixed(2)}:1`).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+
+  it("亮色标签是干净的浅色片，暗色标签压得够暗好让字站住", () => {
+    for (const name of presetNames) {
+      expect(okL(tagTokens("light")[`${name}1`]), `${name} 亮色底太深`).toBeGreaterThanOrEqual(0.93);
+      // 暗色标签的底必须与容器（#273341，实测的 Card 底色）分得开，否则整片标签像没上色
+      expect(ratio(tagTokens("dark")[`${name}1`], "#273341"), `${name} 暗色底压不过容器`).toBeGreaterThanOrEqual(1.12);
+    }
+  });
+});
+
 describe("Alert 的底色与描边", () => {
   it.each(semantics)("%s 的底色与种子同色相（往白/黑兑出来的，不是换个色相）", (name, seed) => {
     for (const mode of ["light", "dark"] as const) {
@@ -206,5 +251,28 @@ describe("Alert 的底色与描边", () => {
       expect(alertTokens("light")[`color${cap(name)}` as "colorInfo"], `${name} 亮色图标该沿用种子`).toBeUndefined();
     }
     expect(alertTokens("light").colorInfoBg).not.toBe(alertTokens("dark").colorInfoBg);
+  });
+});
+
+describe("暗色的文字档与次要文字", () => {
+  it("五支文字档压在真正的容器 #273341 上过 4.5:1（不是只压 #212529）", () => {
+    for (const [name, , bright] of semantics) {
+      expect(ratio(bright, "#273341"), `${name} 暗色文字档 ${bright} 压容器只有 ${ratio(bright, "#273341").toFixed(2)}:1`).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it("次要文字、占位符、禁用态按 Bootstrap 的不透明度档位", () => {
+    for (const mode of ["light", "dark"] as const) {
+      const t = adminlteTheme(mode).token!;
+      expect(t.colorTextDescription).toMatch(/0\.75\)$/);
+      expect(t.colorTextPlaceholder).toMatch(/0\.65\)$/);
+      expect(t.colorTextDisabled).toMatch(/0\.5\)$/);
+      const ink = mode === "dark" ? "#f8f9fa" : "#212529";
+      const surface = mode === "dark" ? "#273341" : "#ffffff";
+      expect(ratio(over(ink, surface, 0.75), surface), `${mode} 次要文字读不下来`).toBeGreaterThanOrEqual(4.5);
+      expect(ratio(over(ink, surface, 0.65), surface), `${mode} 占位符读不下来`).toBeGreaterThanOrEqual(4);
+      // antd 默认的 45% / 25% 就是这个组件读不下来的原因
+      expect(ratio(over(ink, surface, 0.45), surface)).toBeLessThan(4);
+    }
   });
 });
