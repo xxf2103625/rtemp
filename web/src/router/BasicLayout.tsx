@@ -4,7 +4,6 @@ import {
   Button,
   Drawer,
   Dropdown,
-  Grid,
   Layout,
   Menu,
   Space,
@@ -24,10 +23,12 @@ import { useSite, useSiteTitle } from "../api/biz";
 import { allows } from "../auth/role";
 import { titleOf } from "./meta";
 import ChangePasswordModal from "../components/ChangePasswordModal";
+import HeaderBreadcrumb from "../components/HeaderBreadcrumb";
 import Hint from "../components/Hint";
 import PageHeader from "../components/PageHeader";
 import ThemeToggle from "../components/ThemeToggle";
-import { siderBg } from "../styles/theme";
+import { useAtLeast } from "../hooks/useAtLeast";
+import { headerBg, siderBg } from "../styles/theme";
 import { logout, useAuth } from "../store/auth";
 import { useTheme } from "../store/theme";
 import { previewMenu } from "../../dev/preview";
@@ -38,10 +39,9 @@ const { Header, Sider, Content } = Layout;
  * 断点照 AdminLTE 4 的出厂设置：官方 demo 是 `<body class="layout-fixed sidebar-expand-lg">`——
  * ≥992px（Bootstrap 的 lg）侧栏常驻；以下侧栏整体离屏（`margin-left: -250px`），由顶栏那个
  * 汉堡按钮拉成离屏抽屉，遮罩 `rgba(0,0,0,.2)` 一点即关。顶栏自己始终展开（`navbar-expand`），
- * 只是次要内容按断点逐档隐藏（`d-none d-md-block`），这里对应"窄屏只留图标、不显示昵称"。
+ * 只是次要内容按断点逐档隐藏（`d-none d-md-block`），这里对应"窄屏只留图标、不显示昵称"
+ * 与"窄屏不放面包屑"。断点判定见 hooks/useAtLeast.ts。
  */
-const LG = "(min-width: 992px)";
-const MD = "(min-width: 768px)";
 /** 侧栏宽度：AdminLTE 的 --lte-sidebar-width；折叠档是它的 4.6rem */
 const SIDEBAR_W = 250;
 const SIDEBAR_MINI_W = 74;
@@ -59,10 +59,8 @@ export default function BasicLayout() {
   const { data: site } = useSite();
   useSiteTitle(site?.name, "rtemp 后台管理");
 
-  const screens = Grid.useBreakpoint();
-  // 首帧 useBreakpoint 还是空对象：直接问 matchMedia，免得窄屏首帧闪出常驻侧栏
-  const wide = screens.lg ?? window.matchMedia(LG).matches;
-  const medium = screens.md ?? window.matchMedia(MD).matches;
+  const wide = useAtLeast("lg");
+  const medium = useAtLeast("md");
 
   // 换页、或窗口拉回宽屏，都把抽屉收掉，否则会留一层挡住内容的遮罩
   useEffect(() => {
@@ -183,7 +181,9 @@ export default function BasicLayout() {
       <Layout>
         <Header
           style={{
-            background: "transparent",
+            // AdminLTE 的 .app-header：不透明底 + 一条 border-bottom（sticky 时内容不从底下透上来）
+            background: headerBg(mode),
+            borderBottom: "1px solid var(--ant-color-border-secondary)",
             padding: wide ? "0 24px" : "0 8px",
             display: "flex",
             justifyContent: "space-between",
@@ -193,16 +193,20 @@ export default function BasicLayout() {
             zIndex: 10,
           }}
         >
-          {/* 触屏不挂 Tooltip（Hint），否则点完没有 mouseleave，提示会一直挂在屏幕上 */}
-          <Hint title={wide ? (collapsed ? "展开导航" : "收起导航") : "打开导航"}>
-            <Button
-              type="text"
-              size="large"
-              aria-label="切换导航"
-              icon={<MenuOutlined />}
-              onClick={() => (wide ? setCollapsed((c) => !c) : setDrawerOpen(true))}
-            />
-          </Hint>
+          <Space align="center" size={wide ? 12 : 4}>
+            {/* 触屏不挂 Tooltip（Hint），否则点完没有 mouseleave，提示会一直挂在屏幕上 */}
+            <Hint title={wide ? (collapsed ? "展开导航" : "收起导航") : "打开导航"}>
+              <Button
+                type="text"
+                size="large"
+                aria-label="切换导航"
+                icon={<MenuOutlined />}
+                onClick={() => (wide ? setCollapsed((c) => !c) : setDrawerOpen(true))}
+              />
+            </Hint>
+            {/* 面包屑紧跟导航按钮（AdminLTE 顶栏那几项 d-none d-md-block 就占这个位） */}
+            <HeaderBreadcrumb />
+          </Space>
           <Space size={4}>
             <ThemeToggle />
             <Dropdown

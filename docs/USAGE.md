@@ -261,7 +261,12 @@ rtemp/
 
 ### 页面标题区与面包屑
 
-对齐 AdminLTE 4 的 `.app-content-header`：左边页面标题，右边面包屑（首页 → 上级分组 → 当前页），窄屏放不下时面包屑整块换行到标题下方。它由 `components/PageHeader` 渲染、挂在 `BasicLayout` 的 `<Outlet />` 上方，**业务页不用各自写**，加页面只要在 `router/meta.ts` 登记一行：
+对齐 AdminLTE 4，两处分开：
+
+- **面包屑**（首页 → 上级分组 → 当前页）在**顶栏**，紧跟导航按钮右侧（`components/HeaderBreadcrumb`，占的就是 AdminLTE 顶栏那几项 `d-none d-md-block` 的位置）；窄屏（< md 768px）不渲染，顶栏只留汉堡和图标；
+- **大标题**在内容区上方（`components/PageHeader`，对齐 `.app-content-header`），挂在 `BasicLayout` 的 `<Outlet />` 上方。
+
+两者都查 `router/meta.ts`，**业务页不用各自写**，加页面只要登记一行：
 
 ```diff web/src/router/meta.ts
 +  "/system/roles": { title: "角色管理", parent: "/system" },
@@ -270,7 +275,10 @@ rtemp/
 - 标题与上级只有这一份来源：侧栏菜单的文案也走 `titleOf()`，改一处两边同步；
 - `parent` 指分组路径（`/system` 这类没有路由的条目），面包屑里只显示文字不给链接；唯一带链接的是第一级「首页」（站内 `<Link>`，不整页刷新）；
 - 当前页就是首页时不摆面包屑——只剩孤零零一级没有信息量；
-- 没登记的路径（404 页、组件预览的 `/dev/*`）整块不渲染，`crumbsFor()` 返回 `null`。
+- 没登记的路径（404 页、组件预览的 `/dev/*`）整块不渲染，`crumbsFor()` 返回 `null`；
+- 断点判定统一走 `hooks/useAtLeast.ts`（`lg`=992 侧栏、`md`=768 昵称与面包屑），首帧直接问 `matchMedia`，免得窄屏闪一帧宽屏布局。
+
+顶栏本身是**不透明底 + 1px 下划线**（AdminLTE 的 `.app-header` 就是 `bg-body` + `border-bottom`，不是透明悬浮）：底色取 `styles/theme.ts` 的 `headerBg(mode)`，下划线用 `var(--ant-color-border-secondary)`（主题已开 `cssVar`，暗色自动换成 `rgba(255,255,255,.1)`）。sticky 时页面从顶栏底下滚过去不会透上来。
 
 ## 5. 开发指南
 

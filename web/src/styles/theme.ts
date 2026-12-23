@@ -240,6 +240,15 @@ export function siderBg(mode: ThemeMode) {
   return mode === "dark" ? lte.siderDark : lte.siderLight;
 }
 
+/**
+ * 顶栏底色。AdminLTE 的 `.app-header` 是 `bg-body` + 一条 `border-bottom`，不是透明悬浮，
+ * 所以顶栏要是不透明，页面滚过去时不会从底下透上来；这里把值给出去，BasicLayout 的
+ * sticky 顶栏直接用它。
+ */
+export function headerBg(mode: ThemeMode) {
+  return mode === "dark" ? "#212529" : "#ffffff";
+}
+
 export function adminlteTheme(mode: ThemeMode): ThemeConfig {
   const dark = mode === "dark";
   const tint = alertTint[mode];
@@ -294,7 +303,7 @@ export function adminlteTheme(mode: ThemeMode): ThemeConfig {
     components: {
       Layout: {
         siderBg: siderBg(mode),
-        headerBg: dark ? "#212529" : "#ffffff",
+        headerBg: headerBg(mode),
         bodyBg: dark ? "#16191d" : lte.lightLayout,
         triggerBg: dark ? "#111b2e" : "#16233c",
         triggerColor: "rgba(255, 255, 255, 0.65)",
