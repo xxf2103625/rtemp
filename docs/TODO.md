@@ -2,7 +2,11 @@
 
 > 只记"下次要做"的事；做完就把该条删掉，定稿的设计写进对应的正式文档（USAGE / TECH / API），别留在这里。
 
-**当前无待办。**
+## 主题切换（下次先做这个）
+
+- **改回单个图标按钮**：顶栏现在是三档 Segmented（浅色 / 深色 / 跟随，`web/src/components/ThemeToggle.tsx`），改回一个图标按钮点着轮换（浅色 → 深色 → 跟随），当前档仍要在 tooltip/aria-label 里说清（含"跟随系统时现在是哪一档"）。
+- **没有缓存时默认跟随系统**：两处默认值要一起改成 `system`，只改一处会出现"首帧亮、挂载后闪成暗"——`web/src/store/theme.ts` 的初始 `mode: "light"`，以及首帧脚本 `web/public/theme-boot.js` 的 `var mode = "light"`。
+- **改主题要落浏览器缓存**：这条现在**已经成立**（`store/theme.ts` 用 zustand persist 写 `localStorage["rtemp-theme"]`，`setMode` 即时落盘，`theme-boot.js` 读的就是同一个键，契约由 `src/store/theme.test.ts` 钉住）。做上面两条时别顺手把它改成"关闭时才写"或换键名；真要换键就得同时改首帧脚本，否则老用户的偏好会被当成"没有缓存"。
 
 ## 候选（还没排期，动之前先确认要不要做）
 
