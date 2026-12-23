@@ -48,8 +48,8 @@ pub struct LogConfig {
     pub file_rotate: String,
     /// 启动时删除后缀日期早于 N 天的滚动文件；0 = 不清理
     pub file_keep_days: u32,
-    /// `/api` 的 access log（每请求一行）。默认关：量级比业务日志大一到两个数量级，
-    /// 且关掉时连中间件都不挂（零开销），见 `api/access.rs`
+    /// `/api` 的 access log（每请求一行，默认开）。关掉时连中间件都不挂（零开销），
+    /// 高流量部署用它换磁盘，见 `api/access.rs`
     pub access: bool,
     /// access log 的独立文件路径（轮转与保留沿用 `file_rotate` / `file_keep_days`）
     pub access_file: String,

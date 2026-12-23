@@ -53,10 +53,11 @@ runtime:
     # 启动时删掉文件名日期早于 N 天的滚动文件（0 ~ 3650）。
     # 0 = 永不清理，会无限涨，得自己配外部清理；只按天数不按字节，卷容量自己告警
     file_keep_days: 14
-    # /api 的 access log：每个 API 请求一行（method / path 模板 / status / latency_ms /
-    # rid / ip / bytes）。默认关：量级比业务日志大一到两个数量级，
-    # 100 rps 约 1.9 GB/天，打开前先确认磁盘水位与下面的 file_keep_days
-    access: false
+    # /api 的 API 请求流水：每个请求一行（method / path 模板 / status / latency_ms /
+    # rid / ip / bytes），排障时靠 rid 与业务日志、审计行串成同一条请求。
+    # 默认开。代价是量级比业务日志大一到两个数量级（一条约 130 B，100 rps ≈ 1.9 GB/天），
+    # 高流量部署要么确认磁盘水位与下面的 file_keep_days，要么 RTP_LOG_ACCESS=false 关掉
+    access: true
     # 独立文件，不与主日志混写：每请求一行会把业务 info 冲散，而且两者的
     # 轮转/采集策略本来就该不同。轮转与保留沿用上面的 file_rotate / file_keep_days
     access_file: ./logs/access.log

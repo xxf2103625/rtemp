@@ -334,10 +334,9 @@ mod http_tests {
 
     /// 内存仓储搭全量路由：钉死中间件层序、信封契约、跨资源约束（docs/AUTH.md §5）
     async fn app() -> (axum::Router, AppState) {
-        let (mut config, biz_defaults) = Config::load().unwrap();
-        // 出厂默认是关的，这里强行打开：下面每个 HTTP 测试都顺带跑一遍 access 层
+        let (config, biz_defaults) = Config::load().unwrap();
+        // access 层随出厂默认开着：下面每个 HTTP 测试都顺带跑一遍它
         // （oneshot 没有 ConnectInfo，正好钉住"取不到 ip 就记 -"这条降级路径不 panic）
-        config.log.access = true;
         let users: std::sync::Arc<dyn UserRepo> = std::sync::Arc::new(MemUserStore::seed());
         let biz_store: std::sync::Arc<dyn BizStore> = std::sync::Arc::new(MemBizStore);
         let audit: std::sync::Arc<dyn AuditStore> = std::sync::Arc::new(MemAuditStore::default());

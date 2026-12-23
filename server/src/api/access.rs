@@ -1,4 +1,4 @@
-//! `/api` 的 access log：一个 API 请求一行（默认关，`runtime.log.access=true` 打开）。
+//! `/api` 的 access log：一个 API 请求一行（默认开，`runtime.log.access=false` 关掉）。
 //!
 //! 与审计日志的分工（docs/DB.md §9）：审计是**少量业务动作**（改密/删号/改配置），
 //! 落库、带操作人、后台可查；access 是**全量机器可读流水**，只落文件、不进库，
@@ -10,8 +10,8 @@
 //! - **不记 query string**。里面常有搜索词、分页游标，偶尔还有别人贴错位置的一次性
 //!   token；一行日志的价值不该拿隐私换。
 //!
-//! 量级：一条约 130 B，100 rps ≈ 1.9 GB/天，所以默认关，且轮转/保留沿用主日志的
-//! `file_rotate` / `file_keep_days`（docs/USAGE.md §3.2、§6）。
+//! 量级：一条约 130 B，100 rps ≈ 1.9 GB/天，所以轮转/保留沿用主日志的
+//! `file_rotate` / `file_keep_days`，高流量部署可以直接关掉（docs/USAGE.md §3.2、§6）。
 
 use std::net::SocketAddr;
 use std::time::Instant;
