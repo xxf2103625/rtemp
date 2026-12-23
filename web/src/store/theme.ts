@@ -40,7 +40,10 @@ interface ThemeState {
 export const useTheme = create<ThemeState>()(
   persist(
     (set) => ({
-      mode: "light",
+      // 没有缓存（首次访问、清过存储）时默认跟随系统，而不是把用户钉死在亮色上。
+      // 同一个默认值在 public/theme-boot.js 里还有一份，两处必须一起改：只改这边会出现
+      // "首帧亮、挂载后闪成暗"（theme.test.ts 钉着这条一致性）。
+      mode: "system",
       setMode: (mode) => set({ mode }),
     }),
     { name: PERSIST_KEY },

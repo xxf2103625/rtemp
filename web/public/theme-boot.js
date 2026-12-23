@@ -10,13 +10,14 @@
 // 判定也是那一份 resolveMode：system 交给 prefers-color-scheme。改那边要连这里一起改，
 // src/store/theme.test.ts 钉住了键名与三档。
 (function () {
-  var mode = "light";
+  // 默认跟随系统，与 src/store/theme.ts 的初始 mode 同一个值（那边注释说明了为什么必须同步）
+  var mode = "system";
   try {
     var saved = JSON.parse(localStorage.getItem("rtemp-theme") || "{}");
     var m = saved && saved.state && saved.state.mode;
     if (m === "light" || m === "dark" || m === "system") mode = m;
   } catch {
-    // 存储被写坏（手改、旧版本）就按默认亮色，别让页面白屏
+    // 存储被写坏（手改、旧版本）就退回默认档，别让页面白屏
   }
   if (mode === "system") {
     mode = window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";

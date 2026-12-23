@@ -230,7 +230,7 @@ rtemp/
 
 ### 明暗主题与配色
 
-右上角三档开关：**浅色 / 深色 / 跟随系统**（窄屏收成图标），登录页也有。存进 `rtemp-theme` 的是**偏好**，`跟随系统` 由 `prefers-color-scheme` 决定生效档，并且订阅了 OS 变更——系统改明暗立刻换肤，不用刷新。组件里要拿生效档请用 `useResolvedTheme()`（`main.tsx`、`BasicLayout`、预览的图表都走它），别直接读 `useTheme().mode`，那是偏好。
+右上角一个图标按钮，点着轮换 **浅色 → 深色 → 跟随系统**，登录页也有；当前档与下一档写在 tooltip/aria-label 里（触屏不挂 tooltip，但无障碍名照样在）。**没有缓存时默认跟随系统**：`store/theme.ts` 的初始 `mode` 与首帧脚本 `web/public/theme-boot.js` 的默认值是同一个 `system`，两处必须一起改（`src/store/theme.test.ts` 钉着这条一致性 + 轮换顺序），只改一处会首帧亮、挂载后闪成暗。存进 `rtemp-theme` 的是**偏好**，`跟随系统` 由 `prefers-color-scheme` 决定生效档，并且订阅了 OS 变更——系统改明暗立刻换肤，不用刷新。组件里要拿生效档请用 `useResolvedTheme()`（`main.tsx`、`BasicLayout`、预览的图表都走它），别直接读 `useTheme().mode`，那是偏好。
 
 首帧不闪白：`global.css` 里 `html/body` 的底色是写死的亮色，而 `data-theme` 要等 React 挂载才挂上，暗色用户刷新就会闪一帧亮底。所以 `web/public/theme-boot.js` 在 `<head>` 里提前把 `data-theme` 定下来——它必须是**同源经典脚本文件**：响应头的 CSP 是 `script-src 'self'`（`server/src/api/mod.rs` 的安全头），写成内联 `<script>` 会被**静默**拦掉，页面照常渲染、只是每次都闪白。它读的是同一份存储契约与判定，`src/store/theme.test.ts` 钉住了键名、三档、以及「`index.html` 里不许出现内联脚本」。排查时控制台读 `window.__themeBoot` 就知道首帧定成了哪一档。
 

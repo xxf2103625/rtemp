@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { PERSIST_KEY, resolveMode, systemPrefersDark, useTheme } from "./theme";
 // ?raw：原样读进来（vite/client 带这个模块声明），不用装 @types/node
 import entryHtml from "../../index.html?raw";
@@ -47,6 +47,19 @@ describe("resolveMode 三态", () => {
     stubPrefersDark(false);
     expect(systemPrefersDark()).toBe(false);
     expect(resolveMode("system")).toBe("light");
+  });
+});
+
+describe("没有缓存时的默认档", () => {
+  // 两处默认值只改一处会出现"首帧亮、挂载后闪成暗"，而且没有任何报错
+  it("store 与首帧脚本都默认跟随系统", async () => {
+    localStorage.removeItem(PERSIST_KEY);
+    // 静态 import 拿到的是已经建好的那份 store（初始值早定下来了），看不到"没有缓存时的
+    // 初始态"；重置模块注册表才会重跑一次 persist 的水合
+    vi.resetModules();
+    const fresh = await import("./theme");
+    expect(fresh.useTheme.getState().mode).toBe("system");
+    expect(bootScript).toContain('var mode = "system"');
   });
 });
 

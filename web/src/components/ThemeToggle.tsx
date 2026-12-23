@@ -1,44 +1,56 @@
-import { Segmented } from "antd";
+import { Button } from "antd";
 import { DesktopOutlined, MoonFilled, SunFilled } from "@ant-design/icons";
 import type { ReactNode } from "react";
 import Hint from "./Hint";
-import { useAtLeast } from "../hooks/useAtLeast";
 import { useResolvedTheme, useTheme, type ThemeMode } from "../store/theme";
 
-const OPTIONS: { value: ThemeMode; label: string; icon: ReactNode }[] = [
-  { value: "light", label: "浅色", icon: <SunFilled /> },
-  { value: "dark", label: "深色", icon: <MoonFilled /> },
-  { value: "system", label: "跟随", icon: <DesktopOutlined /> },
-];
+const ICONS: Record<ThemeMode, ReactNode> = {
+  light: <SunFilled />,
+  dark: <MoonFilled />,
+  system: <DesktopOutlined />,
+};
+
+const NAMES: Record<ThemeMode, string> = {
+  light: "浅色",
+  dark: "深色",
+  system: "跟随系统",
+};
+
+/** 单按钮的轮换顺序：浅色 → 深色 → 跟随系统 → 浅色 */
+const NEXT: Record<ThemeMode, ThemeMode> = {
+  light: "dark",
+  dark: "system",
+  system: "light",
+};
 
 /**
- * 三档主题开关：浅色 / 深色 / 跟随系统。
+ * 主题开关：一个图标按钮，点着轮换 浅色 → 深色 → 跟随系统。
  *
- * 选中的是**偏好**（`mode`），所以「跟随」这一档在系统切明暗时自己会跟着变，而按钮上的
- * 选中态不会被改掉；`Hint` 里给的是**生效档**，两者不一致时（跟随 + 系统当前是暗）也能看懂。
+ * 图标画的是**偏好**（`mode`）而不是生效档：跟随系统且 OS 当前是暗的时候，图标仍是
+ * "显示器"，点一下才跳到固定浅色。所以当前档与生效档都写进 tooltip/aria-label，
+ * 只看图标分不出"跟随 + OS 暗"和"固定暗"这两种状态。触屏不挂 Tooltip（见 `Hint`），
+ * 无障碍名照样在按钮上。
  */
 export default function ThemeToggle() {
   const mode = useTheme((s) => s.mode);
   const setMode = useTheme((s) => s.setMode);
   const resolved = useResolvedTheme();
-  // 顶栏窄屏只有 390 - 汉堡 - 头像那点位置，带字是 190px，掉到只剩图标
-  const medium = useAtLeast("md");
-
-  const hint =
+  const next = NEXT[mode];
+  const current =
     mode === "system"
-      ? `跟随系统：当前${resolved === "dark" ? "暗色" : "亮色"}`
-      : resolved === "dark"
-        ? "固定暗色"
-        : "固定亮色";
+      ? `跟随系统（当前${resolved === "dark" ? "暗色" : "亮色"}）`
+      : `固定${NAMES[mode]}`;
+  const label = `主题：${current}，点击切换到${NAMES[next]}`;
 
   return (
-    <Hint title={hint}>
-      <Segmented
-        size="small"
-        aria-label="主题"
-        options={medium ? OPTIONS : OPTIONS.map(({ value, icon }) => ({ value, icon, label: null }))}
-        value={mode}
-        onChange={(v) => setMode(v as ThemeMode)}
+    <Hint title={label}>
+      {/* size 与旁边的「切换导航」按钮一致，顶栏两个图标按钮同高 */}
+      <Button
+        type="text"
+        size="large"
+        aria-label={label}
+        icon={ICONS[mode]}
+        onClick={() => setMode(next)}
       />
     </Hint>
   );
