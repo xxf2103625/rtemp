@@ -24,7 +24,9 @@ where
             .await
             .map(|body| Self(body.0))
             .map_err(|e| {
-                tracing::debug!(rejection = %e, "json body rejected");
+                // `?`（Debug）而不是 `%`：rejection 文本里会带上请求内容片段，
+                // 未转义就能往日志里塞换行伪造整行（Debug 会引号 + 转义）
+                tracing::debug!(rejection = ?e, "json body rejected");
                 AppError::BadRequest("请求体格式错误".to_string())
             })
     }
@@ -44,7 +46,7 @@ where
             .await
             .map(|q| Self(q.0))
             .map_err(|e| {
-                tracing::debug!(rejection = %e, "query rejected");
+                tracing::debug!(rejection = ?e, "query rejected");
                 AppError::BadRequest("查询参数格式错误".to_string())
             })
     }

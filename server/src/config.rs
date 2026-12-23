@@ -104,15 +104,15 @@ fn check_jwt(secret: &str, expires_secs: i64, allow_dev: bool) -> AppResult<()> 
             "jwt_expires_secs 需在 1 ~ 2592000 之间，当前 {expires_secs}"
         )));
     }
-    if secret == DEV_JWT_SECRET {
-        if !(allow_dev || cfg!(debug_assertions)) {
-            return Err(AppError::Internal(anyhow::anyhow!(
-                "jwt_secret 仍是出厂值（任何人都能伪造 token）：改 config/default.yaml 的 \
-                 runtime.jwt_secret 或设 RTP_JWT_SECRET；演示场景可显式 allow_dev_jwt_secret: true"
-            )));
-        }
-        tracing::warn!("使用出厂 JWT 密钥，上线前必须更换（docs/USAGE.md §6）");
+    if secret == DEV_JWT_SECRET && !(allow_dev || cfg!(debug_assertions)) {
+        return Err(AppError::Internal(anyhow::anyhow!(
+            "jwt_secret 仍是出厂值（任何人都能伪造 token）：改 config/default.yaml 的 \
+             runtime.jwt_secret 或设 RTP_JWT_SECRET；演示场景可显式 allow_dev_jwt_secret: true"
+        )));
     }
+    // 放行出厂密钥时这里不打日志：`Config::load` 跑在 `logging::setup` 之前，全局
+    // 订阅者还是 NoSubscriber，warn 会被静默丢掉。告警由 main 用
+    // `Config::uses_dev_jwt_secret` 在日志就绪后补发。
     Ok(())
 }
 
@@ -174,6 +174,11 @@ fn check_log(log: &LogConfig) -> AppResult<()> {
 }
 
 impl Config {
+    /// 出厂 JWT 密钥仍在用（只有 debug 构建或显式 `allow_dev_jwt_secret` 才启动得起来）。
+    /// `check_jwt` 跑在 `logging::setup` 之前，那时打不出日志，告警由 main 补发。
+    pub fn uses_dev_jwt_secret(&self) -> bool {
+        self.jwt_secret == DEV_JWT_SECRET
+    }
     /// 读 YAML 默认值并应用 RTP_* 覆盖，返回（运行时配置，业务配置默认值）。
     /// 文件路径可用 `RTP_CONFIG_FILE` 指定，默认 `config/default.yaml`。
     pub fn load() -> AppResult<(Self, BizConfig)> {
@@ -279,21 +284,22 @@ mod tests {
             console: true,
             console_level: String::new(),
             file: false,
-            file_dir: "./data/logs".into(),
+            file_dir: "./logs".into(),
             file_level: "info".into(),
             file_rotate: "daily".into(),
             file_keep_days: 14,
         };
         assert!(check_log(&base).is_ok());
 
-        // 两条通道都关 = 日志无处可去
-        let both_off = LogConfig {
-            file: false,
-            ..base.clone()
-        };
-        let mut off = both_off.clone();
-        off.console = false;
-        assert!(check_log(&off).is_err());
+        // 两条通道都关 = 日志无处可去（USAGE §8 向用户承诺了这句文案）
+        let mut off = base.clone();
+        off.console = false; // base.file 本来就是 false → 两条都关
+        assert!(!off.file && !off.console, "这条测的就是两条全关");
+        let err = check_log(&off).unwrap_err().to_string();
+        assert!(
+            err.contains("日志无处可去"),
+            "USAGE §8 承诺的文案漂移了: {err}"
+        );
 
         // rotate 白名单、保留天数上限、开文件却没目录
         let mut bad_rotate = base.clone();

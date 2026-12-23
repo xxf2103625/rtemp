@@ -28,9 +28,11 @@ runtime:
   # 日志：控制台与文件两条通道，级别各自独立（人读的一路、留档的一路）。
   # 两个 *_level 的取值完全同 RUST_LOG：
   #   单个级别（由吵到静）trace < debug < info < warn < error < off
-  #   按 target 精调（逗号分隔）rtemp_server=debug,sqlx=warn,tower_http=info
+  #   按 target 精调（逗号分隔，逗号后可留空格）
+  #                 rtemp_server=debug,sqlx=warn,tower_http=info
   #   留空 "" = 回落到 RUST_LOG；RUST_LOG 也没有则用构建默认
-  #                 （debug 构建 rtemp_server=debug，release 构建 info）
+  #                 debug 构建 rtemp_server=debug,tower_http=debug
+  #                 release 构建 rtemp_server=info,tower_http=warn
   # 注意裸词是 target 名不是级别：写 "nfo" 这种拼错的级别不报错，但一条都不打。
   # 非法值（如 info=o）启动即报错，不静默回落。
   log:
@@ -48,7 +50,8 @@ runtime:
     file_level: info
     # daily = 每天换文件（rtemp-server.log.YYYY-MM-DD）；never = 单文件自己滚
     file_rotate: daily
-    # 启动时删掉文件名日期早于 N 天的滚动文件；0 = 不清理（防写满磁盘）
+    # 启动时删掉文件名日期早于 N 天的滚动文件（0 ~ 3650）。
+    # 0 = 永不清理，会无限涨，得自己配外部清理；只按天数不按字节，卷容量自己告警
     file_keep_days: 14
 
 biz:

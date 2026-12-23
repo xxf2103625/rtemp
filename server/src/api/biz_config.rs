@@ -25,6 +25,6 @@ pub async fn put(
     cfg.validate()?;
     state.biz_store.save(&cfg, user.id).await?;
     state.biz.store(cfg.clone());
-    tracing::info!(by = %user.username, "biz config updated");
+    tracing::info!(by = ?user.username, "biz config updated");
     ok(cfg)
 }

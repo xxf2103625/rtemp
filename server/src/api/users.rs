@@ -181,7 +181,7 @@ pub async fn create(
     rec.status = body.status;
     // 并发重名由 DB 唯一约束兜底（insert 内 23505 → 40900）
     let id = state.users.insert(rec).await?;
-    tracing::info!(id = %id, username = %body.username, by = %user.username, "user created");
+    tracing::info!(id = %id, username = ?body.username, by = ?user.username, "user created");
     ok_empty()
 }
 
@@ -225,7 +225,7 @@ pub async fn update(
     if roles_changed || disabled {
         state.revoke_tokens(id);
     }
-    tracing::info!(id = %id, by = %user.username, "user updated");
+    tracing::info!(id = %id, by = ?user.username, "user updated");
     ok_empty()
 }
 
@@ -261,7 +261,7 @@ pub async fn reset_password(
     }
     // 被重置者手里的旧 token 立即失效
     state.revoke_tokens(id);
-    tracing::info!(id = %id, by = %user.username, "password reset");
+    tracing::info!(id = %id, by = ?user.username, "password reset");
     ok_empty()
 }
 
@@ -278,6 +278,11 @@ pub async fn remove(
     state.users.remove(id).await?;
     // 已删账号不可能再登录，条目随 TTL 自然回收
     state.revoke_tokens(id);
-    tracing::info!(id = %id, username = %target.username, by = %user.username, "user deleted");
+    tracing::info!(
+        id = %id,
+        username = ?target.username,
+        by = ?user.username,
+        "user deleted"
+    );
     ok_empty()
 }

@@ -50,8 +50,9 @@ cd web && pnpm install && pnpm dev
 ```tree
 rtemp/
 ├── server/src/
-│   ├── main.rs            # 启动：tracing / 配置 / 监听 / 优雅停机
+│   ├── main.rs            # 启动：配置 / 双通道日志 / 监听 / 优雅停机
 │   ├── config.rs          # YAML 默认值 + RTP_* env 覆盖 → Config（含 biz 默认值）
+│   ├── logging.rs         # 控制台 + 文件双通道装配、级别校验、旧日志回收（§3.2）
 │   ├── biz_config.rs      # BizConfig + SharedBiz（热替换句柄）+ 校验
 │   ├── state.rs           # AppState（config + SharedBiz + dyn UserRepo + dyn BizStore）
 │   ├── error.rs           # AppError → 统一信封 + HTTP 状态码
@@ -63,7 +64,7 @@ rtemp/
 │   │   └── guard.rs       # AuthUser 提取器、required_role layer、auth_middleware
 │   ├── repo/              # mod: UserRepo/BizStore trait；pg: sqlx 实现；memory: 无库实现
 │   ├── extract.rs         # Json/Query 提取器包装：rejection 归一化进信封
-│   ├── rate.rs            # 登录限流（按 IP 固定窗口）
+│   ├── rate.rs            # 登录限流（按 IP 滑动窗口，10 次/60 秒）
 │   └── api/               # health / auth / meta / users / biz_config + 路由组装 + HTTP 层测试
 ├── server/config/
 │   └── default.yaml       # 唯一默认值入口：runtime + biz 两段
@@ -104,10 +105,10 @@ rtemp/
 | `RTP_LOG_CONSOLE` | `true` | 是否写 stdout（控制台/容器日志） |
 | `RTP_LOG_CONSOLE_LEVEL` | 空（回落 `RUST_LOG`） | 控制台级别，见 §3.2 |
 | `RTP_LOG_FILE` | `false` | 是否写文件日志（**出厂默认关**） |
-| `RTP_LOG_FILE_DIR` | `./logs` | 文件日志目录，启动即建（相对启动目录，即 `server/logs/`） |
+| `RTP_LOG_FILE_DIR` | `./logs` | 文件日志目录，**打开文件通道时**启动即建（相对启动目录，即 `server/logs/`，已 gitignore） |
 | `RTP_LOG_FILE_LEVEL` | `info` | 文件级别，可与控制台不同，见 §3.2 |
 | `RTP_LOG_FILE_ROTATE` | `daily` | `daily` 每天换文件 / `never` 单文件 |
-| `RTP_LOG_FILE_KEEP_DAYS` | `14` | 启动时删掉更早的滚动文件，`0` = 不清理 |
+| `RTP_LOG_FILE_KEEP_DAYS` | `14` | 启动时删掉更早的滚动文件，合法区间 `0 ~ 3650`，`0` = 不清理 |
 | `RUST_LOG` | 未设 | 日志过滤的**总闸与兜底**：两个 `*_LEVEL` 留空时才用它，两者都没设则用构建默认（§3.2） |
 
 ### 3.2 日志：控制台与文件双通道
@@ -117,16 +118,22 @@ rtemp/
 | | 控制台 | 文件 |
 | --- | --- | --- |
 | 开关 / 级别 | `RTP_LOG_CONSOLE` / `RTP_LOG_CONSOLE_LEVEL` | `RTP_LOG_FILE` / `RTP_LOG_FILE_LEVEL` |
-| 出厂默认 | 开，级别随构建（debug 构建 `rtemp_server=debug`，release `info`） | **关**；开起来默认 `info` |
+| 出厂默认 | 开，级别随构建（debug 构建 `rtemp_server=debug,tower_http=debug`；release `rtemp_server=info,tower_http=warn`） | **关**；开起来默认 `rtemp_server=info,tower_http=warn` |
 | 格式 | 文本（时间戳 + 级别 + target + span 字段），TTY 才带颜色 | 同一种文本，无颜色 |
 | 落点 | stdout | `file_dir`（默认 `./logs` → `server/logs/`，已 gitignore） |
 | 写法 | 同步 | `non_blocking` 后台线程，磁盘 IO 不占请求线程 |
 
-- **级别取值同 `RUST_LOG`**：单个级别 `trace|debug|info|warn|error|off`（由吵到静），或按 target 精调 `rtemp_server=debug,sqlx=warn`。
+- **级别取值同 `RUST_LOG`**：单个级别 `trace|debug|info|warn|error|off`（由吵到静），或按 target 精调 `rtemp_server=debug,sqlx=warn`（逗号后可留空格，装配前会归一化）。数字 `0`~`5` 也合法（`3` = info）。
+- **用户可控的字段（用户名、拒绝原因）按 `Debug` 写入**：带引号并转义换行，防止有人用 `username="a\n2099 ERROR 伪造"` 往日志里塞整行、伪造出假的 `rid=`（登录用户名/密码另有 64/128 字符上限兜长度）。
 - **优先级定死**：`*_LEVEL` > `RUST_LOG` > 构建默认。留空是"交给上一层"的意思，不是"关掉"。
 - **非法值启动即失败**（`runtime.log.file_level 无效: …`），不静默回落——静默回落会让人以为开了 debug 其实没开。注意 `EnvFilter` 的语义边界：**裸词是 target 名不是级别**，写 `nfo` 这种拼错的级别合法但一条都不打。
-- **两条通道不能同时关**（等于进程静默，出事只能靠猜），启动即报错。
+- **两条通道不能同时关**（等于进程静默，出事只能靠猜），启动即报错。两条通道的级别都填 `off` 是同一件事的另一种写法：进程活着但零输出，启动时会在 **stderr** 提示一次（那条走不了 filter）。
 - **滚动与回收**：`daily` 产出 `rtemp-server.log.YYYY-MM-DD`（UTC 日期）；启动时删掉文件名日期早于 `file_keep_days` 的滚动文件（`never` 那个不带日期的主文件永不删）。按大小切割没做——`tracing-appender` 只自带时间滚动，真要按尺寸交给 logrotate 或平台。
+- **时间戳与文件名都是 UTC**，日切等于北京时间 08:00；按天对账别拿本地零点去猜文件边界。
+- **回收只按天数、不按字节**：`keep_days: 0`（永不清理）或 `file_rotate: never`（主文件永不删）都会无限涨，必须自己配外部清理；`file_level: debug` 下 sqlx 每条 SQL 摘要都进文件，一天几十 GB 不夸张。给 `file_dir` 所在卷配容量告警是部署侧的事。
+- **与 logrotate 同用要 `copytruncate`**：appender 持有 fd 到下一个 UTC 零点才换文件，logrotate 默认的 rename+create 会让它继续写被改名的旧 inode，新文件一整天不动。按天（本模块）与按尺寸（logrotate）二选一。
+- **写盘失败是静默的**：队列满时反压（`lossy(false)`，不丢行），但磁盘写满/卷被重挂只读这类 IO 错误 `tracing-appender` 自己不报，文件通道会从此无声无息——stdout 那条通道照常，所以现象是"文件里恰好缺了出事那一段"。
+- **默认级别下文件里没有逐请求 access log**：全项目没挂 `tower_http` 的 `TraceLayer`，只有登录/上传/用户 CRUD/错误/审计失败这类事件行（`tower_http=*` 指令目前是空转，留着是给将来接 Trace 用的）。开了 `RTP_LOG_FILE=true` 却看不到请求行不是坏了。
 - **同一 `file_dir` 只允许一个进程写**（滚动文件名不含 pid，多实例会交错）；多实例各配各的目录，或直接只走 stdout 交给平台采集。
 - 按天滚动只在**写入时**换文件，空闲跨天不会自己切；`keep_days` 的清理在启动时跑一次，长期不重启的进程靠外部清理。
 - 排障口径两边一致：`grep 'rid=<响应头里的 id>'`，stdout 与文件同一种格式（`X-Request-Id` 见 §4）。
@@ -180,7 +187,7 @@ rtemp/
 ### 业务配置（admin+）
 
 侧边栏 **系统管理 → 业务配置**：站点名称/简称、分页默认与上限、密码长度策略、审计日志保留天数。
-保存即校验（服务端为准）、落库、热生效，重启不丢；参数含义与约束见 §3.2 表格。
+保存即校验（服务端为准）、落库、热生效，重启不丢；参数含义与约束见 §3.3 表格。
 审计保留天数改成 `>0` 后，超期记录由后台任务每小时清一批（重启后也会立刻清一次），改完不用重启。
 
 ### 排障：请求 ID
@@ -276,6 +283,7 @@ RTP_JWT_SECRET=<强随机> ./target/release/rtemp-server
 - [ ] 种子账号 admin 密码已改——没改的话仪表盘顶部会一直挂着"还在用出厂默认口令"的警告（`/api/dashboard/summary` 的 `default_password_in_use`），点「立即修改」即可
 - [ ] 日志降噪：release 构建默认已是 `info`；要更静就 `RTP_LOG_CONSOLE_LEVEL=warn`（§3.2）
 - [ ] 需要留档就打开 `RTP_LOG_FILE=true` 并确认 `RTP_LOG_FILE_KEEP_DAYS`（默认 14 天）与磁盘水位；容器里也可以只留 stdout 交给平台采集。`file_dir` 默认 `./logs`（相对启动目录），换路径要指到持久化卷
+- [ ] 两条通道都开时同一份日志落两处：docker 要给 log driver 设 `--log-opt max-size=… --log-opt max-file=…`（json-file 默认无上限，只有文件那份会回收），或干脆 `RTP_LOG_CONSOLE=false` 只留文件。systemd 必须写 `WorkingDirectory=`（否则 cwd 是 `/`，`./logs` 会落在根分区），或直接用绝对路径 `RTP_LOG_FILE_DIR=/var/log/rtemp`
 - [ ] `RTP_DB_MAX_CONNECTIONS` 按实例数与 PG `max_connections` 核算（§3.1）
 - [ ] `RTP_UPLOAD_DIR` 指向持久化卷并纳入备份（上传的头像不在数据库里，只备库会丢图）；多实例共享上传要换共享存储或对象存储
 - [ ] 探针分开设：liveness 用 `GET /api/health`（不查库，库断了也 200），readiness 用 `GET /api/ready`（探库，失败 503 → LB 摘流量）。把 ready 当 liveness 会在数据库抖动时把好进程反复杀掉

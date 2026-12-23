@@ -16,11 +16,13 @@ use crate::repo::UserRec;
 use crate::respond::{ok, ok_empty};
 use crate::state::AppState;
 
-#[derive(Debug, Deserialize, Validate)]
+#[derive(Deserialize, Validate)]
 pub struct LoginIn {
-    #[validate(length(min = 1, message = "请输入用户名"))]
+    // 上限是日志与 argon2 的护栏：这两个值一条进日志（?转义），一条进哈希，
+    // 不设上限就能拿 2 MB 的"用户名/密码"换一次哈希 + 一行超长日志
+    #[validate(length(min = 1, max = 64, message = "用户名不合法"))]
     pub username: String,
-    #[validate(length(min = 1, message = "请输入密码"))]
+    #[validate(length(min = 1, max = 128, message = "密码不合法"))]
     pub password: String,
 }
 
@@ -45,6 +47,17 @@ impl From<&UserRec> for UserMe {
             roles: r.roles.clone(),
             created_at: r.created_at,
         }
+    }
+}
+
+/// 口令不进 Debug：日志字段现在都是逐条手写的，留个 `?body` 的口子就可能把明文
+/// 口令写进文件通道
+impl std::fmt::Debug for LoginIn {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LoginIn")
+            .field("username", &self.username)
+            .field("password", &"***")
+            .finish()
     }
 }
 
@@ -82,11 +95,11 @@ pub async fn login(
         .await?
         .ok_or_else(|| {
             // 爆破信号必须留痕（此前失败零日志）
-            tracing::warn!(username = %body.username, ip = %addr.ip(), "login failed");
+            tracing::warn!(username = ?body.username, ip = %addr.ip(), "login failed");
             AppError::BadRequest(BAD_CREDENTIALS.to_string())
         })?;
     if rec.status == 0 {
-        tracing::warn!(username = %body.username, ip = %addr.ip(), "login blocked: disabled");
+        tracing::warn!(username = ?body.username, ip = %addr.ip(), "login blocked: disabled");
         return Err(AppError::Forbidden("账号已停用".to_string()));
     }
     let (token, expires_in) = jwt::issue(
@@ -96,7 +109,7 @@ pub async fn login(
         &rec.username,
         &rec.roles,
     )?;
-    tracing::info!(user = %rec.username, "login ok");
+    tracing::info!(user = ?rec.username, "login ok");
     ok(serde_json::json!({
         "token": token,
         "expires_in": expires_in,
@@ -105,7 +118,7 @@ pub async fn login(
 }
 
 pub async fn logout(Extension(user): Extension<AuthUser>) -> AppResult<Resp<serde_json::Value>> {
-    tracing::info!(user = %user.username, "logout");
+    tracing::info!(user = ?user.username, "logout");
     ok_empty()
 }
 
@@ -189,7 +202,7 @@ pub async fn update_profile(
     {
         return Err(AppError::Unauthorized(TOKEN_EXPIRED.to_string()));
     }
-    tracing::info!(id = %user.id, username = %user.username, "profile updated by self");
+    tracing::info!(id = %user.id, username = ?user.username, "profile updated by self");
     let rec = state
         .users
         .find_by_id(user.id)
@@ -237,6 +250,6 @@ pub async fn change_password(
     }
     // 改密即吊销自己的旧 token（被盗的 token 不会跟着前端登出）
     state.revoke_tokens(user.id);
-    tracing::info!(id = %user.id, username = %user.username, "password changed by self");
+    tracing::info!(id = %user.id, username = ?user.username, "password changed by self");
     ok_empty()
 }

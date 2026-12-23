@@ -96,7 +96,7 @@ pub async fn upload(
     })?;
 
     tracing::info!(
-        by = %user.username,
+        by = ?user.username,
         file = %name,
         size = bytes.len(),
         "file uploaded"
