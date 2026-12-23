@@ -1,0 +1,23 @@
+# 编辑器基线。Rust 侧真正的格式由 rustfmt 管（`cargo fmt`），这里只保证
+# 前端/配置/文档不会因为编辑器默认值差异产生整片空白 diff
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+
+[*.rs]
+indent_size = 4
+
+[*.{ts,tsx,js,jsx,json,css,html,yaml,yml}]
+indent_size = 2
+
+[Makefile]
+indent_style = tab
+
+[*.md]
+# markdown 里行尾两个空格是硬换行，不能裁
+trim_trailing_whitespace = false

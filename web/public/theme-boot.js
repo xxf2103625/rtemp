@@ -15,7 +15,7 @@
     var saved = JSON.parse(localStorage.getItem("rtemp-theme") || "{}");
     var m = saved && saved.state && saved.state.mode;
     if (m === "light" || m === "dark" || m === "system") mode = m;
-  } catch (e) {
+  } catch {
     // 存储被写坏（手改、旧版本）就按默认亮色，别让页面白屏
   }
   if (mode === "system") {

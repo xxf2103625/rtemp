@@ -7,6 +7,7 @@ const rows: Row[] = [
   { id: "u2", status: 0 },
 ];
 const noop = async () => {};
+const keyOf = (r: Row) => r.id;
 
 describe("isActionUsable", () => {
   it("没勾选就没有任何批量动作", () => {
@@ -54,8 +55,6 @@ describe("isActionUsable", () => {
 });
 
 describe("pageSignature", () => {
-  const keyOf = (r: Row) => r.id;
-
   it("内容相同即同一页，即使数组是新引用", () => {
     // dataSource 每次渲染都是新数组；签名不稳定，勾选会被清空勾选的 effect 立刻抹掉
     expect(pageSignature([...rows], keyOf)).toBe(pageSignature([...rows], keyOf));
@@ -65,7 +64,7 @@ describe("pageSignature", () => {
     const p1 = pageSignature(rows, keyOf);
     expect(pageSignature([rows[0]], keyOf)).not.toBe(p1);
     expect(pageSignature([{ id: "u9", status: 1 }], keyOf)).not.toBe(p1);
-    expect(pageSignature([...rows].reverse(), keyOf)).not.toBe(p1);
+    expect(pageSignature(rows.toReversed(), keyOf)).not.toBe(p1);
   });
 
   it("空表也有稳定签名", () => {

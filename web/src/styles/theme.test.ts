@@ -8,7 +8,7 @@ const lum = (hex: string) => {
   return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
 };
 const ratio = (a: string, b: string) => {
-  const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m);
+  const [x, y] = [lum(a), lum(b)].toSorted((m, n) => n - m);
   return (x + 0.05) / (y + 0.05);
 };
 

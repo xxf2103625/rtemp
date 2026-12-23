@@ -171,9 +171,10 @@ const wcagLum = (hex: string) => {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 };
 const onBg = (fg: string, bg: string) => {
-  const [x, y] = [wcagLum(fg), wcagLum(bg)].sort((m, n) => n - m);
+  const [x, y] = [wcagLum(fg), wcagLum(bg)].toSorted((m, n) => n - m);
   return (x + 0.05) / (y + 0.05);
 };
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
 /**
  * 标签色阶：一支种子算出 底 / 边 / 字 三档。antd 自己那套是从种子的 palette[1]/[3]/[7] 取的，
@@ -193,14 +194,15 @@ const onBg = (fg: string, bg: string) => {
  */
 function tagScale(seed: string, dark: boolean) {
   const { h, s } = hslOf(seed);
-  const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
   const bgS = clamp(s, 0.3, dark ? 0.55 : 0.6);
   let bgL = dark ? 0.13 : 0.955;
   let bg = hslHex(h, bgS, bgL);
   // 黄色一族在同一个 HSL 明度下亮得多（yellow 的 HSL 0.13 压不过容器），继续压暗到分得开
-  while (dark && onBg(bg, "#273341") < 1.12 && bgL > 0.04) {
-    bgL -= 0.005;
-    bg = hslHex(h, bgS, bgL);
+  if (dark) {
+    while (onBg(bg, "#273341") < 1.12 && bgL > 0.04) {
+      bgL -= 0.005;
+      bg = hslHex(h, bgS, bgL);
+    }
   }
   const border = hslHex(h, clamp(s, 0.3, dark ? 0.55 : 0.68), dark ? 0.26 : 0.87);
   let text = hslHex(h, clamp(s, dark ? 0.3 : 0.45, dark ? 0.62 : 0.8), dark ? 0.7 : 0.36);

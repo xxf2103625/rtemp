@@ -9,11 +9,14 @@
 | 工具 | 版本 | 说明 |
 | --- | --- | --- |
 | rustup | 1.29.4 | 本次已更新 |
-| rustc / cargo | 1.100.1 (2026-11-25) | stable，本次已更新 |
+| rustc / cargo | 1.100.1 (2026-11-25) | stable，本次已更新；**由 `rust-toolchain.toml` 钉住**（含 rustfmt/clippy 组件），fork 出去不用口头约定版本 |
 | Node.js | 26.15.1（Active LTS）| 本次由 22.17.0 经官方 pkg 升级（/usr/local/bin）；项目基线 >=22.22 |
 | npm | 11.21.3 | 随 Node 26 |
 | pnpm | 10.34.10 | `npm i -g pnpm@10`；Node 26 起 corepack 不再内置，旧断链 shim 已清理 |
 | PostgreSQL | 17.11（brew services） | 开发库，无容器（见 USAGE §1） |
+| 前端静态检查 | oxlint 1.99.0（`pnpm lint`） | **不用 eslint**：typescript-eslint 8.77 在 import 时就硬拒 TS 7（peer 上限 <6.1，本项目 typescript 7.1.2），没有能解析本项目 TS 的 eslint parser。等它支持 TS 7 再评估换回 eslint + typescript-eslint |
+
+本地检查入口是 `make check`（fmt + clippy + `cargo test` + `pnpm lint` + `pnpm test` + `pnpm build`），提交前跑它。不挂 CI 是刻意的决定：模版阶段流水线是负担，把同一组命令收进一个目标就够。
 
 ## 前端运行环境（Node 版本依据）
 
@@ -93,12 +96,15 @@ Node.js 官方支持状态（2026-12，新发布节奏：每年 4 月一个大�
 
 ```tree
 rtemp/
-├── server/          # Rust 单 crate（axum 服务）
-│   └── migrations/  # sqlx 迁移 + 种子数据
-├── web/             # React 前端（pnpm workspace）
-│   ├── src/         # 业务代码
-│   └── dev/         # 组件预览：仅开发模式，生产包摇掉
-└── docs/            # TECH.md / API.md / AUTH.md / DB.md / USAGE.md
+├── server/            # Rust 单 crate（axum 服务），独立 crate，不是 cargo workspace
+│   └── migrations/    # sqlx 迁移 + 种子数据
+├── web/               # React 前端，单包（pnpm 10，没有 pnpm-workspace.yaml）
+│   ├── src/           # 业务代码
+│   └── dev/           # 组件预览：仅开发模式，生产包摇掉
+├── docs/              # TECH.md / API.md / AUTH.md / DB.md / USAGE.md
+├── rust-toolchain.toml # 钉住 rustc 版本与组件（见下表说明）
+├── .editorconfig      # 编辑器基线（缩进/换行，Rust 格式仍由 rustfmt 管）
+└── Makefile           # make check：fmt + clippy + 前后端测试 + 前端构建
 ```
 
 数据库不带容器：本机 brew PostgreSQL 17（`brew services start postgresql@17`），

@@ -1,0 +1,6 @@
+# 钉住构建工具链。模版 fork 出去后，"我这台机器上能过"是最常见的坑：
+# edition 2024 + 一批新依赖要求较新的 rustc，版本漂了报错还看不出跟代码有关。
+# 升级姿势：改这里 -> `make check` 全绿 -> 一起提交（docs/TECH.md 工具链表同步）
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
