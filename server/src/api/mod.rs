@@ -1,3 +1,4 @@
+mod access;
 mod audit;
 mod auth;
 mod biz_config;
@@ -148,6 +149,14 @@ pub fn router(state: AppState) -> Router {
     } else {
         tracing::warn!(dir = %state.config.static_dir, "static dir missing, serving API only");
         app.fallback(api_404_no_spa)
+    };
+    // access log（`runtime.log.access`，默认关）：只在打开时挂这层，关掉时一个请求
+    // 都不多走。位置选在 rid 各层**之内**（后面注册的层更靠外），响应回到这里时
+    // `x-request-id` 已由 Propagate 写好，能一起记进这行；只记 /api/*，见 api/access.rs
+    let app = if state.config.log.access {
+        app.layer(axum::middleware::from_fn(access::layer))
+    } else {
+        app
     };
     // API 与静态产物统一带安全响应头
     let app = app.layer(axum::middleware::from_fn(security_headers));
@@ -325,7 +334,10 @@ mod http_tests {
 
     /// 内存仓储搭全量路由：钉死中间件层序、信封契约、跨资源约束（docs/AUTH.md §5）
     async fn app() -> (axum::Router, AppState) {
-        let (config, biz_defaults) = Config::load().unwrap();
+        let (mut config, biz_defaults) = Config::load().unwrap();
+        // 出厂默认是关的，这里强行打开：下面每个 HTTP 测试都顺带跑一遍 access 层
+        // （oneshot 没有 ConnectInfo，正好钉住"取不到 ip 就记 -"这条降级路径不 panic）
+        config.log.access = true;
         let users: std::sync::Arc<dyn UserRepo> = std::sync::Arc::new(MemUserStore::seed());
         let biz_store: std::sync::Arc<dyn BizStore> = std::sync::Arc::new(MemBizStore);
         let audit: std::sync::Arc<dyn AuditStore> = std::sync::Arc::new(MemAuditStore::default());
@@ -469,6 +481,11 @@ mod http_tests {
         // 口径与 handler 同源：服务端本地日历日
         let today = crate::repo::trend_date(chrono::Local::now());
         let fmt = |d: chrono::NaiveDate| d.format("%Y-%m-%d").to_string();
+        assert_eq!(
+            days[8]["date"],
+            fmt(today),
+            "末项必须是今天（服务端本地日）"
+        );
         assert_eq!(
             days[0]["date"],
             fmt(today - chrono::Duration::days(8)),
@@ -1302,6 +1319,93 @@ mod http_tests {
             .unwrap();
         let (status, _) = body_json(&app, alive).await;
         assert_eq!(status, StatusCode::OK, "吊销只杀旧 token，不牵连新登录");
+    }
+
+    /// 把 `rtemp_server::access` 的事件字段收进 Vec，供断言（只在本测试的 dispatcher 里）
+    #[derive(Clone)]
+    struct CaptureLayer(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+    impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for CaptureLayer {
+        fn on_event(
+            &self,
+            event: &tracing::Event<'_>,
+            _cx: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            if !event
+                .metadata()
+                .target()
+                .starts_with(crate::logging::ACCESS_TARGET)
+            {
+                return;
+            }
+            #[derive(Default)]
+            struct Fields(String);
+            impl tracing::field::Visit for Fields {
+                fn record_debug(&mut self, f: &tracing::field::Field, v: &dyn std::fmt::Debug) {
+                    self.0.push_str(&format!("{}={:?} ", f.name(), v));
+                }
+                fn record_str(&mut self, f: &tracing::field::Field, v: &str) {
+                    self.0.push_str(&format!("{}={} ", f.name(), v));
+                }
+            }
+            let mut f = Fields::default();
+            event.record(&mut f);
+            self.0.lock().unwrap().push(f.0);
+        }
+    }
+
+    /// access log 的两条口径钉住：path 必须是**路由模板**（真实 id 会让日志基数爆炸、
+    /// 也没法按 path 聚合），探针接口不记。`MatchedPath` 没有公开构造函数，
+    /// 只能在真路由上验——这也是"层必须挂在顶层 Router 才拿得到模板"的回归钉子。
+    #[tokio::test]
+    async fn access_log_uses_route_template_and_skips_probes() {
+        let (app, state) = app().await;
+        let cap = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        use tracing_subscriber::layer::SubscriberExt as _;
+        let dispatcher = tracing::Dispatch::new(
+            tracing_subscriber::registry::Registry::default().with(CaptureLayer(cap.clone())),
+        );
+        // current_thread 运行时 + thread-local dispatcher：await 前后都在这一个线程上
+        let _guard = tracing::dispatcher::set_default(&dispatcher);
+
+        let auth = bearer(&token_for(&state, "admin").await);
+        let del = Request::builder()
+            .method("DELETE")
+            // 不是合法 uuid：路由照样匹配（400 也是这条路由打的），模板应当是 /users/{id}
+            .uri("/api/users/not-a-uuid")
+            .header("authorization", auth)
+            .body(Body::empty())
+            .unwrap();
+        let (status, _) = body_json(&app, del).await;
+        assert!(status.is_client_error(), "预期 4xx，实际 {status}");
+
+        // 探针：记进 access log 只会把真请求淹掉
+        let probe = app
+            .clone()
+            .oneshot(Request::get("/api/health").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(probe.status(), StatusCode::OK);
+
+        let lines = cap.lock().unwrap();
+        assert_eq!(
+            lines.len(),
+            1,
+            "只该有那条 DELETE（探针不记），实际 {lines:?}"
+        );
+        let line = &lines[0];
+        assert!(
+            line.contains("path=/api/users/{id}"),
+            "path 必须是路由模板：{line}"
+        );
+        assert!(line.contains("method=DELETE"), "缺 method：{line}");
+        assert!(line.contains("status=4"), "缺 status：{line}");
+        // rid 必须真取到了（SetRequestId 在我们外层写的请求头），否则这行串不回业务日志
+        assert!(
+            line.contains("rid=") && !line.contains("rid=-"),
+            "rid 缺失，串不起同一条请求的其它日志：{line}"
+        );
+        assert!(line.contains("bytes="), "缺 bytes：{line}");
     }
 }
 /// 文档与路由表的漂移检测：`docs/API.md` 是手写契约，改接口时最容易忘记同步它。

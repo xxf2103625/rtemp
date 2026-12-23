@@ -115,13 +115,13 @@ rtemp/
 
 装配在 `server/src/logging.rs`：`Registry` 上挂两个 `fmt::Layer`，**每个 layer 各带一个 `EnvFilter`**——单个全局 filter 做不到"屏幕上只看 warn、文件里留 debug 备查"。
 
-| | 控制台 | 文件 |
-| --- | --- | --- |
-| 开关 / 级别 | `RTP_LOG_CONSOLE` / `RTP_LOG_CONSOLE_LEVEL` | `RTP_LOG_FILE` / `RTP_LOG_FILE_LEVEL` |
-| 出厂默认 | 开，级别随构建（debug 构建 `rtemp_server=debug,tower_http=debug`；release `rtemp_server=info,tower_http=warn`） | **关**；开起来默认 `rtemp_server=info,tower_http=warn` |
-| 格式 | 文本（时间戳 + 级别 + target + span 字段），TTY 才带颜色 | 同一种文本，无颜色 |
-| 落点 | stdout | `file_dir`（默认 `./logs` → `server/logs/`，已 gitignore） |
-| 写法 | 同步 | `non_blocking` 后台线程，磁盘 IO 不占请求线程 |
+| | 控制台 | 文件 | access log（第三份，独立文件） |
+| --- | --- | --- | --- |
+| 开关 / 级别 | `RTP_LOG_CONSOLE` / `RTP_LOG_CONSOLE_LEVEL` | `RTP_LOG_FILE` / `RTP_LOG_FILE_LEVEL` | `RTP_LOG_ACCESS` / `RTP_LOG_ACCESS_LEVEL` |
+| 出厂默认 | 开，级别随构建（debug 构建 `rtemp_server=debug,tower_http=debug`；release `rtemp_server=info,tower_http=warn`） | **关**；开起来默认 `rtemp_server=info,tower_http=warn` | **关**；开起来默认 `info` |
+| 格式 | 文本（时间戳 + 级别 + target + span 字段），TTY 才带颜色 | 同一种文本，无颜色 | 同一种文本，`target=rtemp_server::access`，一请求一行 |
+| 落点 | stdout | `file_dir`（默认 `./logs` → `server/logs/`，已 gitignore） | `access_file`（默认 `./logs/access.log`） |
+| 写法 | 同步 | `non_blocking` 后台线程，磁盘 IO 不占请求线程 | 同左（自己的 writer 与 guard） |
 
 - **级别取值同 `RUST_LOG`**：单个级别 `trace|debug|info|warn|error|off`（由吵到静），或按 target 精调 `rtemp_server=debug,sqlx=warn`（逗号后可留空格，装配前会归一化）。数字 `0`~`5` 也合法（`3` = info）。
 - **用户可控的字段（用户名、拒绝原因）按 `Debug` 写入**：带引号并转义换行，防止有人用 `username="a\n2099 ERROR 伪造"` 往日志里塞整行、伪造出假的 `rid=`（登录用户名/密码另有 64/128 字符上限兜长度）。
@@ -133,7 +133,14 @@ rtemp/
 - **回收只按天数、不按字节**：`keep_days: 0`（永不清理）或 `file_rotate: never`（主文件永不删）都会无限涨，必须自己配外部清理；`file_level: debug` 下 sqlx 每条 SQL 摘要都进文件，一天几十 GB 不夸张。给 `file_dir` 所在卷配容量告警是部署侧的事。
 - **与 logrotate 同用要 `copytruncate`**：appender 持有 fd 到下一个 UTC 零点才换文件，logrotate 默认的 rename+create 会让它继续写被改名的旧 inode，新文件一整天不动。按天（本模块）与按尺寸（logrotate）二选一。
 - **写盘失败是静默的**：队列满时反压（`lossy(false)`，不丢行），但磁盘写满/卷被重挂只读这类 IO 错误 `tracing-appender` 自己不报，文件通道会从此无声无息——stdout 那条通道照常，所以现象是"文件里恰好缺了出事那一段"。
-- **默认级别下文件里没有逐请求 access log**：全项目没挂 `tower_http` 的 `TraceLayer`，只有登录/上传/用户 CRUD/错误/审计失败这类事件行（`tower_http=*` 指令目前是空转，留着是给将来接 Trace 用的）。开了 `RTP_LOG_FILE=true` 却看不到请求行不是坏了。
+- **逐请求的 access log 默认关**（`runtime.log.access: false`）：业务日志里只有登录/上传/用户 CRUD/错误/审计失败这类事件行，没有"每个请求一行"。打开方式 `RTP_LOG_ACCESS=true`，实现见 `server/src/api/access.rs`：
+  - 只记 `/api/*`，且**探针 `health`/`ready` 不记**（LB 每几秒一发，会把真请求淹掉）；静态资源与 `/uploads` 不记。
+  - `path` 记**路由模板**（`/api/users/{id}`）而不是真实路径——真实路径每个用户一个值，日志基数直接爆炸，也没法按 path 聚合。`MatchedPath` 只有在**顶层 Router** 的层里才拿得到（挂在 `nest` 出来的子 Router 上拿不到，axum#1462），所以这层挂在最外层 `router()` 上，别往子路由里挪。
+  - 字段：`method path status latency_ms rid ip bytes`。**不记 query string**（搜索词、分页游标、偶尔被贴错位置的一次性 token）。`rid` 取请求头那份（`SetRequestId` 在外层写的），与响应头、业务日志、审计行是同一个，`grep rid=` 一条链拉通。
+  - **量级**：一条约 130 B，100 rps ≈ 1.9 GB/天，比业务日志大一到两个数量级，所以默认关；轮转与保留沿用主日志的 `file_rotate` / `file_keep_days`（同一块盘、同一套回收策略，再配一遍只会配漏）。
+  - **access 行不进主日志文件**（`ExcludeAccess` 滤掉，免得每请求一行把业务 info 冲散），但**控制台照收**——前台部署时人就想看一眼请求行。反过来业务日志也不进 `access.log`（`OnlyAccess`）。
+  - `access_level` 填 `warn`/`error` 会让 access 一条都不落（access 行固定用 `info` 打），这不是"只记慢请求"的过滤器，真要按状态码筛请用 `status=` grep。
+  - 关掉时那层中间件根本不挂（`router()` 里按配置决定），零开销。
 - **同一 `file_dir` 只允许一个进程写**（滚动文件名不含 pid，多实例会交错）；多实例各配各的目录，或直接只走 stdout 交给平台采集。
 - 按天滚动只在**写入时**换文件，空闲跨天不会自己切；`keep_days` 的清理在启动时跑一次，长期不重启的进程靠外部清理。
 - 排障口径两边一致：`grep 'rid=<响应头里的 id>'`，stdout 与文件同一种格式（`X-Request-Id` 见 §4）。
@@ -361,6 +368,7 @@ RTP_JWT_SECRET=<强随机> ./target/release/rtemp-server
 - [ ] `RTP_JWT_SECRET` 已换强随机值
 - [ ] 种子账号 admin 密码已改——没改的话仪表盘顶部会一直挂着"还在用出厂默认口令"的警告（`/api/dashboard/summary` 的 `default_password_in_use`），点「立即修改」即可
 - [ ] 日志降噪：release 构建默认已是 `info`；要更静就 `RTP_LOG_CONSOLE_LEVEL=warn`（§3.2）
+- [ ] 打开 `RTP_LOG_ACCESS=true` 就等于认领了每请求一行的量（100 rps ≈ 1.9 GB/天）：确认 `access_file` 所在卷有容量告警，`file_keep_days` 不是 0（§3.2）
 - [ ] 需要留档就打开 `RTP_LOG_FILE=true` 并确认 `RTP_LOG_FILE_KEEP_DAYS`（默认 14 天）与磁盘水位；容器里也可以只留 stdout 交给平台采集。`file_dir` 默认 `./logs`（相对启动目录），换路径要指到持久化卷
 - [ ] 两条通道都开时同一份日志落两处：docker 要给 log driver 设 `--log-opt max-size=… --log-opt max-file=…`（json-file 默认无上限，只有文件那份会回收），或干脆 `RTP_LOG_CONSOLE=false` 只留文件。systemd 必须写 `WorkingDirectory=`（否则 cwd 是 `/`，`./logs` 会落在根分区），或直接用绝对路径 `RTP_LOG_FILE_DIR=/var/log/rtemp`
 - [ ] 服务端时区已显式指定（`TZ=Asia/Shanghai`），趋势图与审计裸日期筛选的"今天"由此决定（§6）

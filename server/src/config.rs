@@ -48,6 +48,13 @@ pub struct LogConfig {
     pub file_rotate: String,
     /// 启动时删除后缀日期早于 N 天的滚动文件；0 = 不清理
     pub file_keep_days: u32,
+    /// `/api` 的 access log（每请求一行）。默认关：量级比业务日志大一到两个数量级，
+    /// 且关掉时连中间件都不挂（零开销），见 `api/access.rs`
+    pub access: bool,
+    /// access log 的独立文件路径（轮转与保留沿用 `file_rotate` / `file_keep_days`）
+    pub access_file: String,
+    /// access 行的级别（access 固定用 info 打，低于 info 就等于不落盘）
+    pub access_level: String,
 }
 
 /// `config/default.yaml` 全文（两段都必须完整，deny_unknown_fields 防手滑）
@@ -168,8 +175,14 @@ fn check_log(log: &LogConfig) -> AppResult<()> {
             "开了 runtime.log.file 却没配 file_dir：不知道往哪写"
         )));
     }
+    if log.access && log.access_file.trim().is_empty() {
+        return Err(AppError::Internal(anyhow::anyhow!(
+            "开了 runtime.log.access 却没配 access_file：不知道往哪写"
+        )));
+    }
     crate::logging::validate_filter(&log.console_level, "runtime.log.console_level")?;
     crate::logging::validate_filter(&log.file_level, "runtime.log.file_level")?;
+    crate::logging::validate_filter(&log.access_level, "runtime.log.access_level")?;
     Ok(())
 }
 
@@ -220,6 +233,9 @@ impl Config {
             file_level: env_or("RTP_LOG_FILE_LEVEL", &r.log.file_level),
             file_rotate: env_or("RTP_LOG_FILE_ROTATE", &r.log.file_rotate),
             file_keep_days: env_parse("RTP_LOG_FILE_KEEP_DAYS", r.log.file_keep_days)?,
+            access: env_parse("RTP_LOG_ACCESS", r.log.access)?,
+            access_file: env_or("RTP_LOG_ACCESS_FILE", &r.log.access_file),
+            access_level: env_or("RTP_LOG_ACCESS_LEVEL", &r.log.access_level),
         };
         check_log(&log)?;
 
@@ -281,6 +297,9 @@ mod tests {
     #[test]
     fn log_config_fail_fast() {
         let base = LogConfig {
+            access: false,
+            access_file: "./logs/access.log".to_string(),
+            access_level: "info".to_string(),
             console: true,
             console_level: String::new(),
             file: false,

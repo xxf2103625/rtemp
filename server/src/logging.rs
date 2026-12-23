@@ -56,6 +56,40 @@ where
 const FILE_BASE: &str = "rtemp-server.log";
 const ROTATED_PREFIX: &str = "rtemp-server.log.";
 
+/// access log 的 target：`api/access.rs` 用它打，本模块按它把 access 行分流到
+/// 独立文件（主日志文件不收，控制台照收——前台部署时人就想看一眼请求行）。
+pub const ACCESS_TARGET: &str = "rtemp_server::access";
+/// access 通道的兜底级别：`access=true` 就是要看请求行，默认 info 别让人再配一遍
+const ACCESS_DEFAULT: &str = "info";
+
+/// 只放行 access 事件的 filter（span 一律放行，理由同 [`EventsOnly`]）。
+struct OnlyAccess(EnvFilter);
+
+impl<S> Filter<S> for OnlyAccess
+where
+    S: Subscriber + for<'a> LookupSpan<'a>,
+{
+    fn enabled(&self, meta: &tracing::Metadata<'_>, cx: &Context<'_, S>) -> bool {
+        // span 一律放行（同 EventsOnly），否则 access 文件里的 WARN 行会缺 http{rid=} 前缀
+        (meta.is_span() || meta.target().starts_with(ACCESS_TARGET))
+            && <EnvFilter as Filter<S>>::enabled(&self.0, meta, cx)
+    }
+}
+
+/// 主日志文件层的 filter：access 行有自己家的文件，混进来只会把业务日志冲散
+/// （控制台不过滤，所以前台仍能看到）。span 一律放行，理由同 [`EventsOnly`]。
+struct ExcludeAccess(EnvFilter);
+
+impl<S> Filter<S> for ExcludeAccess
+where
+    S: Subscriber + for<'a> LookupSpan<'a>,
+{
+    fn enabled(&self, meta: &tracing::Metadata<'_>, cx: &Context<'_, S>) -> bool {
+        !(meta.is_event() && meta.target().starts_with(ACCESS_TARGET))
+            && <EnvFilter as Filter<S>>::enabled(&self.0, meta, cx)
+    }
+}
+
 /// 级别没配、`RUST_LOG` 也没设时的兜底：debug 构建吵一点（开发用），release 安静。
 const CONSOLE_DEFAULT_DEBUG: &str = "rtemp_server=debug,tower_http=debug";
 const CONSOLE_DEFAULT_RELEASE: &str = "rtemp_server=info,tower_http=warn";
@@ -70,6 +104,8 @@ type BoxedLayer = Box<dyn Layer<Registry> + Send + Sync + 'static>;
 #[must_use = "WorkerGuard 一 drop 文件日志就停，句柄必须持有到进程退出"]
 pub struct Logging {
     _file_guard: Option<tracing_appender::non_blocking::WorkerGuard>,
+    /// access 通道自己的 guard：同样必须持有到进程退出，否则 access.log 静默停写
+    _access_file_guard: Option<tracing_appender::non_blocking::WorkerGuard>,
 }
 
 /// 级别串归一化：按 `,` 拆段、逐段 `trim`、丢掉空段再拼回。
@@ -139,7 +175,9 @@ pub struct Cleanup {
     pub problems: Vec<String>,
 }
 
-pub fn cleanup_old_files(dir: &Path, keep_days: u32) -> Cleanup {
+/// `prefix` 是滚动文件名前缀（主日志 `rtemp-server.log.`，access 是 `access.log.`）：
+/// 同一目录里躺着两种文件，各认各的前缀才不会互相删。
+pub fn cleanup_old_files(dir: &Path, keep_days: u32, prefix: &str) -> Cleanup {
     let mut report = Cleanup::default();
     if keep_days == 0 {
         return report;
@@ -158,7 +196,7 @@ pub fn cleanup_old_files(dir: &Path, keep_days: u32) -> Cleanup {
     };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().to_string();
-        let Some(suffix) = name.strip_prefix(ROTATED_PREFIX) else {
+        let Some(suffix) = name.strip_prefix(prefix) else {
             continue;
         };
         let Ok(day) = chrono::NaiveDate::parse_from_str(suffix, "%Y-%m-%d") else {
@@ -182,7 +220,10 @@ pub fn cleanup_old_files(dir: &Path, keep_days: u32) -> Cleanup {
 pub fn setup(cfg: &LogConfig) -> AppResult<Logging> {
     let mut layers: Vec<BoxedLayer> = Vec::new();
     let mut guard = None;
+    let mut access_file_guard = None;
     let mut cleanup = Cleanup::default();
+    let mut access_problems: Vec<String> = Vec::new();
+    let mut access_removed = 0u32;
     // 两条通道实际生效的级别串，留着做"全都 off"的自检
     let mut specs: Vec<String> = Vec::new();
 
@@ -211,7 +252,7 @@ pub fn setup(cfg: &LogConfig) -> AppResult<Logging> {
         std::fs::create_dir_all(dir).map_err(|e| {
             AppError::Internal(anyhow::anyhow!("日志目录 {} 不可用: {e}", dir.display()))
         })?;
-        cleanup = cleanup_old_files(dir, cfg.file_keep_days);
+        cleanup = cleanup_old_files(dir, cfg.file_keep_days, ROTATED_PREFIX);
         // 用 builder 而不是 `rolling::daily`：后者内部是 `expect`，只读卷/属主不对
         // 这类情况只会甩出 "initializing rolling file appender failed"，路径与 errno
         // 全丢，连 main 里那句 expect 文案都印不出来
@@ -241,11 +282,63 @@ pub fn setup(cfg: &LogConfig) -> AppResult<Logging> {
             // 与控制台同一种文本格式（时间戳 + 级别 + target + span 字段），只差
             // 没有颜色：`grep rid=` 这一条排障口径在 stdout 和文件里完全一致，
             // 不用为文件日志再学一套 jq 语法
+            // access 行有独立文件，主日志不混（控制台那份照旧，见 ACCESS_TARGET 说明）
             fmt::layer()
                 .with_ansi(false)
                 .with_writer(writer)
-                .with_filter(EventsOnly(filter)),
+                .with_filter(ExcludeAccess(filter)),
         ));
+    }
+
+    // access log：独立文件、独立级别，轮转与保留沿用主日志那两个键
+    // （同一份磁盘、同一套回收策略，再配一遍只会配漏）
+    if cfg.access {
+        let path = Path::new(&cfg.access_file);
+        let dir = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        let base = path
+            .file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| "access.log".to_string());
+        std::fs::create_dir_all(dir).map_err(|e| {
+            AppError::Internal(anyhow::anyhow!(
+                "access 日志目录 {} 不可用: {e}",
+                dir.display()
+            ))
+        })?;
+        let access_cleanup = cleanup_old_files(dir, cfg.file_keep_days, &format!("{base}."));
+        let appender = RollingFileAppender::builder()
+            .rotation(if cfg.file_rotate == "never" {
+                Rotation::NEVER
+            } else {
+                Rotation::DAILY
+            })
+            .filename_prefix(&base)
+            .build(dir)
+            .map_err(|e| {
+                AppError::Internal(anyhow::anyhow!(
+                    "access 日志文件 {} 不可用: {e}",
+                    path.display()
+                ))
+            })?;
+        let (writer, access_guard) = tracing_appender::non_blocking::NonBlockingBuilder::default()
+            .lossy(false)
+            .finish(appender);
+        access_file_guard = Some(access_guard);
+        let (filter, spec) = resolve_filter(&cfg.access_level, ACCESS_DEFAULT)?;
+        specs.push(spec);
+        layers.push(Box::new(
+            fmt::layer()
+                .with_ansi(false)
+                .with_writer(writer)
+                .with_filter(OnlyAccess(filter)),
+        ));
+        for problem in &access_cleanup.problems {
+            access_problems.push(problem.clone());
+        }
+        access_removed = access_cleanup.removed;
     }
 
     tracing_subscriber::registry().with(layers).init();
@@ -258,8 +351,15 @@ pub fn setup(cfg: &LogConfig) -> AppResult<Logging> {
              进程不会输出任何日志"
         );
     }
-    for problem in &cleanup.problems {
+    for problem in cleanup.problems.iter().chain(access_problems.iter()) {
         tracing::warn!("{problem}");
+    }
+    if access_removed > 0 {
+        tracing::info!(
+            deleted = access_removed,
+            days = cfg.file_keep_days,
+            "清理过期 access 日志文件"
+        );
     }
     if cleanup.removed > 0 {
         tracing::info!(
@@ -273,9 +373,14 @@ pub fn setup(cfg: &LogConfig) -> AppResult<Logging> {
         file = cfg.file,
         file_dir = if cfg.file { &cfg.file_dir } else { "-" },
         rotate = if cfg.file { &cfg.file_rotate } else { "-" },
+        access = cfg.access,
+        access_file = if cfg.access { &cfg.access_file } else { "-" },
         "logging initialized"
     );
-    Ok(Logging { _file_guard: guard })
+    Ok(Logging {
+        _file_guard: guard,
+        _access_file_guard: access_file_guard,
+    })
 }
 
 #[cfg(test)]
@@ -408,11 +513,11 @@ mod tests {
         touch(&format!("{ROTATED_PREFIX}not-a-date"));
 
         // keep_days=0：一条不动
-        assert_eq!(cleanup_old_files(&dir, 0).removed, 0);
+        assert_eq!(cleanup_old_files(&dir, 0, ROTATED_PREFIX).removed, 0);
         assert!(dir.join(&stale).exists());
 
         // keep_days=14：只有 60 天前的那条该消失
-        let report = cleanup_old_files(&dir, 14);
+        let report = cleanup_old_files(&dir, 14, ROTATED_PREFIX);
         assert_eq!(report.removed, 1, "problems: {:?}", report.problems);
         assert!(report.problems.is_empty(), "{:?}", report.problems);
         assert!(!dir.join(&stale).exists(), "过期滚动文件应被删除");
