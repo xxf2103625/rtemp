@@ -28,6 +28,7 @@ export default defineConfig({
     // jsdom：http.ts 拦截器读写 window.location
     environment: "jsdom",
     // 显式 import { describe, it, expect } —— 不开 globals（与 verbatimModuleSyntax 一致）
-    include: ["src/**/*.test.{ts,tsx}"],
+    // src 是业务代码的测试；dev 是组件预览自己的结构不变量（dev/preview/preview.test.ts）
+    include: ["src/**/*.test.{ts,tsx}", "dev/**/*.test.{ts,tsx}"],
   },
 });

@@ -55,7 +55,7 @@ export default function BizConfigPage() {
         type="info"
         showIcon
         style={{ marginBottom: 24 }}
-        message="保存后立即生效且重启不丢；所有用户与页面共用这份配置。"
+        title="保存后立即生效且重启不丢；所有用户与页面共用这份配置。"
       />
       <Form
         form={form}

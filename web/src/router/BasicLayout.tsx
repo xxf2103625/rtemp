@@ -14,6 +14,7 @@ import { allows } from "../auth/role";
 import ChangePasswordModal from "../components/ChangePasswordModal";
 import ThemeToggle from "../components/ThemeToggle";
 import { logout, useAuth } from "../store/auth";
+import { previewMenu } from "../../dev/preview";
 
 const { Header, Sider, Content } = Layout;
 
@@ -46,6 +47,8 @@ export default function BasicLayout() {
           },
         ]
       : []),
+    // 组件预览只在开发模式出现，和生产包里的路由一起被摇掉
+    ...(import.meta.env.DEV ? previewMenu() : []),
   ];
 
   const userMenu: MenuProps["items"] = [
@@ -87,7 +90,10 @@ export default function BasicLayout() {
           mode="inline"
           items={items}
           selectedKeys={[location.pathname]}
-          defaultOpenKeys={canAdmin ? ["/system"] : []}
+          defaultOpenKeys={[
+            ...(canAdmin ? ["/system"] : []),
+            ...(import.meta.env.DEV ? ["/dev"] : []),
+          ]}
           onClick={({ key }) => navigate(key)}
         />
       </Sider>

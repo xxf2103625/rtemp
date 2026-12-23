@@ -256,6 +256,15 @@ rtemp/
 4. 按钮级权限包 `<Auth roles={["admin"]}>`；
 5. 表格默认直接用 antd `Table`；要批量启停/删除就把组件换成 `BatchTable` 并传 `batchActions`（见 §4「批量操作」），不传就没有勾选列。
 
+### 组件预览（仅开发模式）
+
+`pnpm dev` 起来后侧栏多出「组件预览」，七个二级页：通用 / 布局 / 数据录入 / 数据展示 / 反馈 / 导航 / 图表。每个卡片右上角标了它在业务里的出处（`项目里用在 pages/system/Users.tsx`），`BatchTable` 批量启停、`Upload` 头像、`DatePicker` 时间过滤这些示例用的就是业务里那套封装；切主题时标签色阶、Alert 色块、图表配色（G2 的 `classicDark`）都跟着变。正式包里这一整块不存在：
+
+- 代码全在 `web/dev/preview/`，`web/src/` 只有两处引用它——`router/index.tsx` 挂路由、`router/BasicLayout.tsx` 挂菜单，两处都写成 `...(import.meta.env.DEV ? xxx() : [])`；
+- 打包时 Vite 把 `import.meta.env.DEV` 换成字面量 `false`，三元折叠成 `[]`，`previewRoutes()` / `previewMenu()` 成为未引用；`dev/preview/index.tsx` 顶层只有类型、常量与函数声明（`lazy()` 写在函数体内，不在顶层执行），没有副作用，Rollup 于是整块摇掉：`dist/` 里搜不到「组件预览」，直接访问 `/dev/*` 落到 `*` 路由出 404 页；
+- 只被预览引用的依赖同样不进包，所以 `@ant-design/charts` 装成 **devDependency**，业务 bundle 不为它付字节（`du -sh dist` 加预览前后都是 1.6M）；
+- 加一页：`dev/preview/` 下新建默认导出组件，再在 `index.tsx` 的 `entries` 里加一行，菜单和路由都由它派生；`dev/preview/preview.test.ts` 钉住「菜单 key == 路由路径」，写错侧栏就永远选不中。
+
 ### 加接口（后端）
 
 1. `api/` 下写 handler，返回 `ok(data)` / `ok_empty()`，错误用 `AppError` 五变体；

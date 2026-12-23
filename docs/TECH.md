@@ -81,11 +81,13 @@ Node.js 官方支持状态（2026-12，新发布节奏：每年 4 月一个大�
 | @tanstack/react-query | 5.108.9 | 服务端状态 |
 | axios | 1.22.0 | HTTP 客户端（拦截器统一拆信封、401 跳登录） |
 | dayjs | 1.11.23 | 时间处理（antd 官方搭配） |
+| @ant-design/charts | 2.6.7 | **devDependency**：组件预览页的折线/面积/柱/环图（底层 G2 v5）。只被 `web/dev/` 引用，生产包不含 |
 
 约定：
 
 - 权限模型：颗粒度为 role（见 AUTH.md），前端按 `UserMe.roles` 做路由守卫 + `<Auth roles={...}>` 按钮级控制；菜单由前端路由表声明、按角色过滤，不做后端动态菜单（模版保持轻）。
 - 开发期 Vite 代理 `/api -> http://localhost:8080`；生产构建产物 `web/dist` 由 axum `ServeDir` 托管，单二进制部署。
+- 组件预览（`web/dev/`）与业务代码分目录，只在开发模式挂载：`web/src/` 里挂路由和挂菜单的两处引用都包在 `import.meta.env.DEV` 里，生产构建整块摇掉（细节与验证见 USAGE §5）。
 
 ## 结构
 
@@ -94,6 +96,8 @@ rtemp/
 ├── server/          # Rust 单 crate（axum 服务）
 │   └── migrations/  # sqlx 迁移 + 种子数据
 ├── web/             # React 前端（pnpm workspace）
+│   ├── src/         # 业务代码
+│   └── dev/         # 组件预览：仅开发模式，生产包摇掉
 └── docs/            # TECH.md / API.md / AUTH.md / DB.md / USAGE.md
 ```
 
