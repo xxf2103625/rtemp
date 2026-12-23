@@ -301,7 +301,7 @@ rtemp/
 
 - 代码全在 `web/dev/preview/`，`web/src/` 只有两处引用它——`router/index.tsx` 挂路由、`router/BasicLayout.tsx` 挂菜单，两处都写成 `...(import.meta.env.DEV ? xxx() : [])`；
 - 打包时 Vite 把 `import.meta.env.DEV` 换成字面量 `false`，三元折叠成 `[]`，`previewRoutes()` / `previewMenu()` 成为未引用；`dev/preview/index.tsx` 顶层只有类型、常量与函数声明（`lazy()` 写在函数体内，不在顶层执行），没有副作用，Rollup 于是整块摇掉：`dist/` 里搜不到「组件预览」，直接访问 `/dev/*` 落到 `*` 路由出 404 页；
-- 只被预览引用的依赖同样不进包，所以 `@ant-design/charts` 装成 **devDependency**，业务 bundle 不为它付字节（`du -sh dist` 加预览前后都是 1.6M）；
+- 只被预览引用的依赖同样不进包（预览页本身摇掉了，引用它的依赖也就没人引）。**这条现在对 `@ant-design/charts` 不成立**：仪表盘的近 14 天趋势图用的就是它，所以它是正经 `dependencies`。代价实测过——异步 chunk 1.46 MB（gzip 427 KB），`du -sh dist` 从 1.6M 涨到 3.0M；靠 `lazy(() => import(...))` 把它挡在首屏之外，只有打开仪表盘才下（`src/components/TrendChart.tsx`）；
 - 加一页：`dev/preview/` 下新建默认导出组件，再在 `index.tsx` 的 `entries` 里加一行，菜单和路由都由它派生；`dev/preview/preview.test.ts` 钉住「菜单 key == 路由路径」，写错侧栏就永远选不中。
 
 ### 加接口（后端）

@@ -73,6 +73,18 @@ export interface DashboardSummary {
   default_password_in_use: boolean;
 }
 
+/** GET /api/dashboard/trend 的一天（日期按 UTC，缺失日后端已补 0） */
+export interface TrendPoint {
+  date: string; // YYYY-MM-DD
+  new_users: number;
+  events: number;
+}
+
+/** GET /api/dashboard/trend 返回：升序、含今天、长度等于请求的 days */
+export interface DashboardTrend {
+  days: TrendPoint[];
+}
+
 /** GET /api/site 返回（公开品牌信息） */
 export interface SiteInfo {
   name: string;

@@ -1,7 +1,9 @@
 //! 内存实现：单测与 `--features memory-store` 无库开发模式。
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::RwLock;
+
+use chrono::NaiveDate;
 
 use async_trait::async_trait;
 use uuid::Uuid;
@@ -98,6 +100,20 @@ impl UserRepo for MemUserStore {
 
     async fn total(&self) -> AppResult<u64> {
         Ok(self.inner.read().unwrap().by_id.len() as u64)
+    }
+
+    /// 与 PG 版一致：按 UTC 日历日分组、升序、缺日不补
+    async fn daily_new_since(
+        &self,
+        since: chrono::DateTime<chrono::Utc>,
+    ) -> AppResult<Vec<(NaiveDate, u32)>> {
+        let mut by_day: BTreeMap<NaiveDate, u32> = BTreeMap::new();
+        for rec in self.inner.read().unwrap().by_id.values() {
+            if rec.created_at >= since {
+                *by_day.entry(rec.created_at.date_naive()).or_default() += 1;
+            }
+        }
+        Ok(by_day.into_iter().collect())
     }
 
     async fn insert(&self, mut rec: UserRec) -> AppResult<Uuid> {
@@ -283,6 +299,20 @@ impl AuditStore for MemAuditStore {
         let before = v.len();
         v.retain(|e| e.created_at >= cutoff);
         Ok((before - v.len()) as u64)
+    }
+
+    /// 与 PG 版一致：按 UTC 日历日分组、升序、缺日不补
+    async fn daily_events_since(
+        &self,
+        since: chrono::DateTime<chrono::Utc>,
+    ) -> AppResult<Vec<(NaiveDate, u32)>> {
+        let mut by_day: BTreeMap<NaiveDate, u32> = BTreeMap::new();
+        for e in self.entries.read().unwrap().iter() {
+            if e.created_at >= since {
+                *by_day.entry(e.created_at.date_naive()).or_default() += 1;
+            }
+        }
+        Ok(by_day.into_iter().collect())
     }
 }
 

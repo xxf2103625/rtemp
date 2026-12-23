@@ -81,7 +81,7 @@ Node.js 官方支持状态（2026-12，新发布节奏：每年 4 月一个大�
 | @tanstack/react-query | 5.108.9 | 服务端状态 |
 | axios | 1.22.0 | HTTP 客户端（拦截器统一拆信封、401 跳登录） |
 | dayjs | 1.11.23 | 时间处理（antd 官方搭配） |
-| @ant-design/charts | 2.6.7 | **devDependency**：组件预览页的折线/面积/柱/环图（底层 G2 v5）。只被 `web/dev/` 引用，生产包不含 |
+| @ant-design/charts | 2.6.7 | 仪表盘趋势折线 + 组件预览的折线/面积/柱/环图（底层 G2 v5）。**懒加载**成独立 chunk：1.46 MB / gzip 427 KB，只有仪表盘会下它 |
 
 约定：
 

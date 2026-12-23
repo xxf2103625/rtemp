@@ -12,7 +12,7 @@ mod pg;
 pub use pg::{PgAuditStore, PgBizStore, PgUserStore, seed_users};
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use uuid::Uuid;
 
 use crate::auth::Role;
@@ -143,6 +143,10 @@ pub trait UserRepo: Send + Sync {
 
     async fn total(&self) -> AppResult<u64>;
 
+    /// 仪表盘趋势：`since`（含）之后按 **UTC 日期**分组的每日新增用户数。
+    /// 日期升序、缺日不补——补 0 与窗口对齐由 handler 做，两实现语义必须一致。
+    async fn daily_new_since(&self, since: DateTime<Utc>) -> AppResult<Vec<(NaiveDate, u32)>>;
+
     /// 用户名冲突 → 40900（DB 唯一约束 / 内存索引兜底）。
     async fn insert(&self, rec: UserRec) -> AppResult<Uuid>;
 
@@ -243,4 +247,8 @@ pub trait AuditStore: Send + Sync {
     /// 删除 `cutoff` 之前的行，返回删除条数（审计保留期清理，见 src/retain.rs）。
     /// `retention_days = 0`（永久保留）由调用方拦下，不会以"极大 cutoff"的形式传进来。
     async fn purge_older_than(&self, cutoff: chrono::DateTime<chrono::Utc>) -> AppResult<u64>;
+
+    /// 仪表盘趋势：`since`（含）之后按 **UTC 日期**分组的每日审计事件数。
+    /// 与 [`UserRepo::daily_new_since`] 同一套语义（升序、缺日不补）。
+    async fn daily_events_since(&self, since: DateTime<Utc>) -> AppResult<Vec<(NaiveDate, u32)>>;
 }

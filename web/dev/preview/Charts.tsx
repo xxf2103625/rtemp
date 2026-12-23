@@ -33,7 +33,7 @@ export default function Charts() {
   return (
     <PreviewPage
       title="图表"
-      desc="@ant-design/charts 2.x（底层 G2 v5）。这个包只被这一页引用，而整棵预览树在生产包里被摇掉——业务 bundle 不为它付一个字节。"
+      desc="@ant-design/charts 2.x（底层 G2 v5）。业务侧的用法见仪表盘的趋势图（src/components/TrendChart.tsx，懒加载成独立 chunk，gzip 427 KB）；这一页是配置项的对照表，预览树本身在生产包里照样摇掉。"
     >
       <Demo
         title="Line 基础折线图"

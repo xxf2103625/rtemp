@@ -11,8 +11,9 @@ import RouteError from "../../src/router/RouteError";
  *   - `src/router/BasicLayout.tsx`：侧栏菜单同理
  * 生产构建时 Vite 把 `import.meta.env.DEV` 换成字面量 `false`，三元折叠成 `[]`，这两个导出
  * 就成了未引用；本模块顶层只有类型、常量与函数声明（`lazy()` 写在函数体内，不在顶层跑），
- * 没有任何副作用，Rollup 于是整块摇掉：`dist/` 里既没有这几个 chunk，也搜不到「组件预览」，
- * 连只被预览引用的 @ant-design/charts 也不进包（它是 devDependency）。
+ * 没有任何副作用，Rollup 于是整块摇掉：`dist/` 里既没有这几个 chunk，也搜不到「组件预览」。
+ * （@ant-design/charts 以前是靠这条混出包的，现在仪表盘的懒加载 chunk 也引它，所以它老实留在
+ * dependencies 里——预览树摇掉只是不再多付一份，不代表整个包能省掉。）
  *
  * 加一页：在 entries 里加一行 + 新建一个默认导出组件即可，菜单和路由都由它派生。
  */

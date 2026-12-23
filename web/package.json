@@ -15,6 +15,7 @@
     "test:watch": "vitest"
   },
   "dependencies": {
+    "@ant-design/charts": "^2.6.7",
     "@ant-design/icons": "^6.3.4",
     "@tanstack/react-query": "5.108.9",
     "antd": "6.7.4",
@@ -26,7 +27,6 @@
     "zustand": "5.1.0"
   },
   "devDependencies": {
-    "@ant-design/charts": "^2.6.7",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",

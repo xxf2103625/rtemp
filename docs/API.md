@@ -186,6 +186,22 @@ interface UserRow {      // 列表行，比 UserMe 多 status/updated_at
 
 `default_password_in_use`：当前账号是否**还在用出厂默认口令**（拿 `SEED_ACCOUNTS` 里的明文验一次当前哈希）。仪表盘顶部据此提示改密，是部署检查单"种子账号密码已改"的运行时兜底；自建账号恒 `false`。
 
+#### GET /api/dashboard/trend
+
+近 N 天（含今天）的每日新增用户数与每日审计事件数，仪表盘折线图用。
+
+`days`：可选，默认 `7`，合法区间 `1~30`；越界（`0`、`99`）或非数字 → 40000。
+
+```json
+// data
+{ "days": [ { "date": "2026-12-17", "new_users": 0, "events": 4 },
+            { "date": "2026-12-18", "new_users": 2, "events": 11 } ] }
+```
+
+- `date`：`YYYY-MM-DD`，按 **UTC 日历日**切分（与数据库时区无关）。
+- `days` 数组**连续升序、末项是今天**，没有数据的日补 `0`，长度恰为 `days`。
+- `new_users`：当天创建的账号数；`events`：当天写入的审计日志条数（只有显式挂审计层的接口会记，见 [DB.md](DB.md) §9），因此长期为 `0` 是常态而非故障。
+
 ### 业务配置（admin+）
 
 #### GET /api/biz-config

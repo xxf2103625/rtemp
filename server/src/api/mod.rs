@@ -58,6 +58,7 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/roles", get(meta::roles))
         .route("/dashboard/summary", get(meta::summary))
+        .route("/dashboard/trend", get(meta::trend))
         .route_layer(auth_layer.clone());
 
     // 用户管理整体要求 admin+（docs/API.md 接口清单）。
@@ -443,6 +444,56 @@ mod http_tests {
             serde_json::json!(false),
             "改过密码后不该再提醒"
         );
+    }
+
+    /// 趋势接口：窗口长度恰为 days、日期连续且末项是今天（UTC）、缺日补 0
+    /// （种子用户全落在今天，前面几天必须是 0 而不是缺项）；越界报 40000。
+    #[tokio::test]
+    async fn dashboard_trend_window_and_validation() {
+        let (app, state) = app().await;
+        let auth = format!("Bearer {}", token_for(&state, "admin").await);
+        let trend = |uri: String| {
+            Request::builder()
+                .uri(uri)
+                .header("authorization", auth.clone())
+                .body(Body::empty())
+                .unwrap()
+        };
+
+        let (status, json) = body_json(&app, trend("/api/dashboard/trend?days=9".into())).await;
+        assert_eq!(status, StatusCode::OK);
+        let days = json["data"]["days"]
+            .as_array()
+            .expect("data.days 必须是数组");
+        assert_eq!(days.len(), 9, "长度必须恰为 days");
+        let today = chrono::Utc::now().date_naive();
+        let fmt = |d: chrono::NaiveDate| d.format("%Y-%m-%d").to_string();
+        assert_eq!(days[8]["date"], fmt(today), "末项必须是今天（UTC）");
+        assert_eq!(
+            days[0]["date"],
+            fmt(today - chrono::Duration::days(8)),
+            "首日应是 today-8，窗口不能漂"
+        );
+        let new_users: u64 = days
+            .iter()
+            .map(|d| d["new_users"].as_u64().expect("new_users 是数字"))
+            .sum();
+        assert_eq!(
+            new_users,
+            state.users.total().await.unwrap(),
+            "每日新增合计应等于账号总数"
+        );
+
+        // 缺省 days = 7
+        let (status, json) = body_json(&app, trend("/api/dashboard/trend".into())).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(json["data"]["days"].as_array().unwrap().len(), 7);
+
+        for q in ["days=0", "days=99"] {
+            let (status, json) = body_json(&app, trend(format!("/api/dashboard/trend?{q}"))).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{q} 必须 400");
+            assert_eq!(json["code"], 40000, "{q} 必须报 40000");
+        }
     }
 
     /// 就绪探针：公开可访问（不带 token），内存仓储恒 ready。

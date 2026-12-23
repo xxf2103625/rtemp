@@ -65,6 +65,31 @@ fn is_unique_violation(e: &sqlx::Error) -> bool {
     )
 }
 
+/// 按 **UTC 日历日**分组的每日计数（`users` / `audit_log` 的 created_at 同构，故共用）。
+/// `at time zone 'utc'` 把 timestamptz 折成 UTC 的 date，与内存版的 `date_naive()` 对齐；
+/// 升序、缺日不补（补 0 由 handler 做）。表名来自本文件常量，无外部输入。
+async fn daily_counts(
+    pool: &PgPool,
+    table: &str,
+    since: chrono::DateTime<chrono::Utc>,
+) -> AppResult<Vec<(chrono::NaiveDate, u32)>> {
+    let rows = sqlx::query(AssertSqlSafe(format!(
+        "select (created_at at time zone 'utc')::date as day, count(*)::bigint as n \
+         from {table} where created_at >= $1 group by 1 order by 1"
+    )))
+    .bind(since)
+    .fetch_all(pool)
+    .await?;
+    rows.iter()
+        .map(|r| {
+            Ok((
+                r.try_get::<chrono::NaiveDate, _>("day")?,
+                r.try_get::<i64, _>("n")? as u32,
+            ))
+        })
+        .collect()
+}
+
 // format! 拼入的列名/条件全部来自本文件常量，无外部输入；
 // sqlx 0.9 动态 SQL 需显式 AssertSqlSafe 标记审计。
 
@@ -126,6 +151,13 @@ impl UserRepo for PgUserStore {
             .fetch_one(&self.pool)
             .await?;
         Ok(n as u64)
+    }
+
+    async fn daily_new_since(
+        &self,
+        since: chrono::DateTime<chrono::Utc>,
+    ) -> AppResult<Vec<(chrono::NaiveDate, u32)>> {
+        daily_counts(&self.pool, "users", since).await
     }
 
     async fn insert(&self, rec: UserRec) -> AppResult<Uuid> {
@@ -460,6 +492,13 @@ impl AuditStore for PgAuditStore {
             }
         }
         Ok(total)
+    }
+
+    async fn daily_events_since(
+        &self,
+        since: chrono::DateTime<chrono::Utc>,
+    ) -> AppResult<Vec<(chrono::NaiveDate, u32)>> {
+        daily_counts(&self.pool, "audit_log", since).await
     }
 }
 

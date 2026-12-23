@@ -1,14 +1,20 @@
-import { useState } from "react";
-import { Button, Card, Col, Row, Space, Statistic, Tag, Alert, Typography } from "antd";
+import { Suspense, lazy, useState } from "react";
+import { Button, Card, Col, Row, Skeleton, Space, Statistic, Tag, Alert, Typography } from "antd";
 import { TeamOutlined, UserAddOutlined } from "@ant-design/icons";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 import dayjs from "dayjs";
 import { api } from "../api/http";
-import type { DashboardSummary, RoleItem } from "../api/types";
+import type { DashboardSummary, DashboardTrend, RoleItem } from "../api/types";
 import { allows } from "../auth/role";
 import ChangePasswordModal from "../components/ChangePasswordModal";
 import { useAuth } from "../store/auth";
+
+// 图表单独成 chunk：@ant-design/charts + G2 不小，异步加载才不拖慢首屏
+const TrendChart = lazy(() => import("../components/TrendChart"));
+
+/** 趋势窗口（天）；后端上限 30 */
+const TREND_DAYS = 14;
 
 function greeting(): string {
   const h = dayjs().hour();
@@ -32,6 +38,11 @@ export default function Dashboard() {
   const { data: roleDict } = useQuery({
     queryKey: ["roles"],
     queryFn: () => api.get<RoleItem[]>("/roles"),
+  });
+
+  const { data: trend, isPending: trendPending } = useQuery({
+    queryKey: ["dashboard", "trend", TREND_DAYS],
+    queryFn: () => api.get<DashboardTrend>(`/dashboard/trend?days=${TREND_DAYS}`),
   });
 
   if (isError) {
@@ -98,6 +109,17 @@ export default function Dashboard() {
           </Card>
         </Col>
       </Row>
+
+      <Card title={`近 ${TREND_DAYS} 天`} variant="borderless">
+        {trendPending || !trend ? (
+          <Skeleton active paragraph={{ rows: 4 }} />
+        ) : (
+          <Suspense fallback={<Skeleton active paragraph={{ rows: 4 }} />}>
+            <TrendChart points={trend.days} />
+          </Suspense>
+        )}
+      </Card>
+
       <ChangePasswordModal open={pwdOpen} onClose={() => setPwdOpen(false)} />
     </Space>
   );
