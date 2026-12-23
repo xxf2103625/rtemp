@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type KeyboardEvent } from "react";
 import { Button, Card, Form, Input, Typography } from "antd";
 import { useNavigate, useSearchParams } from "react-router";
 import { useSite, useSiteTitle } from "../api/biz";
@@ -19,6 +19,18 @@ export default function Login() {
   const redirect = params.get("redirect");
   const { data: site } = useSite();
   useSiteTitle(site?.name, "rtemp 后台管理");
+
+  /**
+   * 两个输入框自己把 Enter 变成提交，不指望浏览器的隐式提交：真实浏览器里那一套并不可靠
+   * （密码管理插件、自动填充弹层会把 Enter 吃掉，Chrome 还可能把它当成"选择这条已存密码"），
+   * 表现就是输完密码按 Enter 没反应。`preventDefault` 掉原生那条路径，同一次按键只提交一次。
+   */
+  const submitOnEnter = (e: KeyboardEvent<HTMLInputElement>) => {
+    // 输入法还在候选状态时 Enter 是"上屏"，不是提交
+    if (e.key !== "Enter" || e.nativeEvent.isComposing || submitting) return;
+    e.preventDefault();
+    form.submit();
+  };
 
   const onFinish = async ({ username, password }: LoginForm) => {
     setSubmitting(true);
@@ -57,14 +69,22 @@ export default function Login() {
             label="用户名"
             rules={[{ required: true, message: "请输入用户名" }]}
           >
-            <Input placeholder="用户名" autoComplete="username" />
+            <Input
+              placeholder="用户名"
+              autoComplete="username"
+              onKeyDown={submitOnEnter}
+            />
           </Form.Item>
           <Form.Item
             name="password"
             label="密码"
             rules={[{ required: true, message: "请输入密码" }]}
           >
-            <Input.Password placeholder="密码" autoComplete="current-password" />
+            <Input.Password
+              placeholder="密码"
+              autoComplete="current-password"
+              onKeyDown={submitOnEnter}
+            />
           </Form.Item>
           <Form.Item style={{ marginBottom: 12 }}>
             <Button type="primary" htmlType="submit" block loading={submitting}>
