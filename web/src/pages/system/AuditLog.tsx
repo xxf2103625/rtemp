@@ -1,5 +1,6 @@
 import { useState } from "react";
 import {
+  App,
   Button,
   DatePicker,
   Input,
@@ -8,13 +9,14 @@ import {
   Tag,
   type TableProps,
 } from "antd";
-import { ReloadOutlined, SearchOutlined } from "@ant-design/icons";
+import { DownloadOutlined, ReloadOutlined, SearchOutlined } from "@ant-design/icons";
 import { useQuery } from "@tanstack/react-query";
 import { useSearchParams } from "react-router";
 import dayjs, { type Dayjs } from "dayjs";
 import { api } from "../../api/http";
 import type { AuditEntry, PageData } from "../../api/types";
 import { usePolicy } from "../../api/biz";
+import { downloadCsv, toCsv } from "../../components/csv";
 // 审计流水不挂 batchActions：只读流水没有可批量执行的动作，
 // 用同一张表组件但不启用批量（组件退化成普通 Table）
 import BatchTable from "../../components/BatchTable";
@@ -29,6 +31,12 @@ const METHOD_COLOR: Record<string, string> = {
 };
 
 const METHOD_OPTIONS = Object.keys(METHOD_COLOR).map((m) => ({ value: m, label: m }));
+
+/**
+ * CSV 导出条数上限（倒序取最近的）。审计是流水，全量导出的正确姿势是按时间窗导，
+ * 不是把一年的量塞进 Excel——超了就提示用时间筛选缩小范围。
+ */
+const EXPORT_MAX = 5000;
 
 const FILTER_KEYS = ["actor", "method", "path", "from", "to"] as const;
 
@@ -48,7 +56,9 @@ function statusColor(status: number): string {
  */
 export default function AuditLog() {
   const { data: policy } = usePolicy();
+  const { message } = App.useApp();
   const [params, setParams] = useSearchParams();
+  const [exporting, setExporting] = useState(false);
 
   // URL 里的分页参数是用户可编辑的（分享链接、手改）：不收敛的话 `?size=500` 会让
   // 前端按 500/页算页数，而后端按 max_size 截断返回，多出来的条目根本翻不到
@@ -91,21 +101,67 @@ export default function AuditLog() {
     setDraft({ actor: "", path: "", range: null });
   };
 
+  // 列表查询与 CSV 导出共用同一份筛选参数：导出的必须就是屏幕上筛出来的
+  const filterParams = {
+    actor: actor || undefined,
+    method: method || undefined,
+    path: path || undefined,
+    from: from || undefined,
+    to: to || undefined,
+  };
+
   const listQuery = useQuery({
     queryKey: ["audit-logs", page, size, actor, method, path, from, to],
     queryFn: () =>
       api.get<PageData<AuditEntry>>("/audit-logs", {
-        params: {
-          page,
-          size,
-          actor: actor || undefined,
-          method: method || undefined,
-          path: path || undefined,
-          from: from || undefined,
-          to: to || undefined,
-        },
+        params: { ...filterParams, page, size },
       }),
   });
+
+  /**
+   * 按当前筛选条件翻页拉全量（每页 size 用后端允许的上限），前端拼 CSV。
+   * 不给后端加"只有导出用"的接口：列表接口已经支持全部筛选，多拉几页而已。
+   */
+  async function exportCsv() {
+    setExporting(true);
+    try {
+      const rows: AuditEntry[] = [];
+      let total = 0;
+      for (let p = 1; ; p += 1) {
+        const res = await api.get<PageData<AuditEntry>>("/audit-logs", {
+          params: { ...filterParams, page: p, size: maxPageSize },
+        });
+        total = res.total;
+        rows.push(...res.list);
+        if (!res.list.length || rows.length >= total || rows.length >= EXPORT_MAX) break;
+      }
+      downloadCsv(
+        `audit-logs-${dayjs().format("YYYYMMDD-HHmmss")}.csv`,
+        toCsv(
+          ["时间", "操作人", "方法", "路径", "状态", "耗时(ms)", "IP"],
+          rows.map((e) => [
+            // 带上 UTC 偏移：Excel 里也能看出这是哪个时区的时间，与"哪天"的口径对得上
+            dayjs(e.created_at).format("YYYY-MM-DD HH:mm:ss Z"),
+            e.actor_username ?? "（已删除）",
+            e.method,
+            e.path,
+            e.status,
+            e.latency_ms,
+            e.ip ?? "",
+          ]),
+        ),
+      );
+      message.success(
+        rows.length < total
+          ? `已导出最近 ${rows.length} 条（共 ${total} 条，可用时间筛选缩小范围再导）`
+          : `已导出 ${rows.length} 条`,
+      );
+    } catch (e) {
+      message.error((e as Error).message || "导出失败");
+    } finally {
+      setExporting(false);
+    }
+  }
 
   const filtered = FILTER_KEYS.some((k) => params.get(k));
   const columns: TableProps<AuditEntry>["columns"] = [
@@ -220,6 +276,14 @@ export default function AuditLog() {
         <Button icon={<ReloadOutlined />} onClick={() => listQuery.refetch()}>
           刷新
         </Button>
+        <Button
+          icon={<DownloadOutlined />}
+          loading={exporting}
+          disabled={!listQuery.data?.total}
+          onClick={exportCsv}
+        >
+          导出 CSV
+        </Button>
         {filtered && (
           <Button type="link" onClick={reset}>
             清空筛选
@@ -227,7 +291,8 @@ export default function AuditLog() {
         )}
       </Space>
       <div style={{ marginBottom: 12, opacity: 0.6, fontSize: 13 }}>
-        仅记录显式开启审计的接口（业务配置变更 / 删除用户 / 改密）；筛选条件写在地址栏，可直接分享
+        仅记录显式开启审计的接口（业务配置变更 / 删除用户 / 改密）；筛选条件写在地址栏，可直接分享；「导出
+        CSV」按当前筛选导出（最多 {EXPORT_MAX} 条）
       </div>
       <BatchTable<AuditEntry>
         rowKey="id"
