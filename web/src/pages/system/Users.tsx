@@ -11,6 +11,7 @@ import {
   Space,
   Switch,
   Tag,
+  Typography,
   type TableProps,
 } from "antd";
 import { PlusOutlined, SearchOutlined, UserOutlined } from "@ant-design/icons";
@@ -29,7 +30,11 @@ interface UserFormValues {
   username: string;
   nickname: string;
   password?: string;
-  roles: RoleCode[];
+  /**
+   * 表单层是**单选**：一个用户当前只给一种角色。接口与存储仍是 `RoleCode[]`
+   * （框架支持一人多角色，见 docs/AUTH.md），提交时在这里包成单元素数组。
+   */
+  role: RoleCode;
   status: 0 | 1;
 }
 
@@ -96,14 +101,14 @@ export default function Users() {
       editing
         ? api.put<null>(`/users/${editing.id}`, {
             nickname: values.nickname,
-            roles: values.roles,
+            roles: [values.role],
             status: values.status,
           })
         : api.post<null>("/users", {
             username: values.username,
             nickname: values.nickname,
             password: values.password,
-            roles: values.roles,
+            roles: [values.role],
             status: values.status,
           }),
     onSuccess: () => {
@@ -218,11 +223,12 @@ export default function Users() {
         form.setFieldsValue({
           username: editing.username,
           nickname: editing.nickname,
-          roles: editing.roles,
+          // 多角色用户（只能从 API 来）取第一个回填，弹层里会提示保存后收敛成一个
+          role: editing.roles[0],
           status: editing.status,
         });
       } else {
-        form.setFieldsValue({ status: 1, roles: ["viewer"] });
+        form.setFieldsValue({ status: 1, role: "viewer" });
       }
     }
   }, [modalOpen, editing, form]);
@@ -409,11 +415,11 @@ export default function Users() {
             <Input placeholder="1–32 位" />
           </Form.Item>
           <Form.Item
-            name="roles"
+            name="role"
             label="角色"
-            rules={[{ required: true, message: "至少选择一个角色" }]}
-            // 字典挂了下拉就是空的，不说明会被当成"这系统没有角色"
+            rules={[{ required: true, message: "请选择角色" }]}
             extra={
+              // 字典挂了下拉就是空的，不说明会被当成"这系统没有角色"
               rolesQuery.isError ? (
                 <QueryError
                   query={rolesQuery}
@@ -421,15 +427,20 @@ export default function Users() {
                   title="角色字典加载失败"
                   impact="下面的选项可能是空的。"
                 />
-              ) : undefined
+              ) : (
+                editing &&
+                editing.roles.length > 1 && (
+                  // 单选是表单层的约定，不是数据层的：库里这个人确实有多个角色，
+                  // 不说清楚就等于悄悄把其它角色摘了
+                  <Typography.Text type="warning">
+                    该用户当前有 {editing.roles.length} 个角色（
+                    {editing.roles.map(roleName).join("、")}），这里只能选一个，保存后收敛为所选的那个。
+                  </Typography.Text>
+                )
+              )
             }
           >
-            <Select
-              mode="multiple"
-              placeholder="选择角色"
-              options={roleOptions}
-              loading={rolesQuery.isPending}
-            />
+            <Select placeholder="选择角色" options={roleOptions} loading={rolesQuery.isPending} />
           </Form.Item>
           <Form.Item name="status" label="状态" rules={[{ required: true }]}>
             <Select

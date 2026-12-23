@@ -89,7 +89,7 @@ interface UserRow {      // 列表行，比 UserMe 多 status/updated_at
 | password | 长度取业务共享配置 `password.min_len` / `max_len`（出厂 6–64），按字符计 |
 | nickname | 1–32 位 |
 | avatar | 内置头像集（`GET /auth/policy` 的 `avatars`）内的同源路径，或本人上传件路径（`POST /uploads` 返回的 `/uploads/<uuid>.<ext>`），或 `null`；个人中心可自助改（`PUT /auth/profile`） |
-| roles | 非空，元素必须落在 RoleCode 取值域内 |
+| roles | 非空，元素必须落在 RoleCode 取值域内。数据层是数组（一人可多角色，见 `docs/AUTH.md`）；用户管理表单是**单选**，提交单元素数组 |
 | status | 0 或 1 |
 
 ## 接口清单
