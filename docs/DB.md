@@ -110,15 +110,23 @@ psql -d postgres -c "create role rtemp login password 'rtemp123' createdb" \
   -c "create database rtemp owner rtemp"
 ```
 
-集成测试（`cargo test -- --ignored`）需 `RTP_TEST_DATABASE_URL` 指向开发库，
-用后表内数据会被重置，勿指向生产。
+集成测试需 `RTP_TEST_DATABASE_URL` 指向开发库，用后表内数据会被重置，勿指向生产：
+
+```bash
+cd server && RTP_TEST_DATABASE_URL=postgres://rtemp:rtemp123@localhost:5432/rtemp \
+  cargo test -- --ignored --test-threads=1
+```
+
+`--test-threads=1` 是必须的，不是保险：这些测试共用同一张 `audit_log` / `biz_config`，
+开头就 `delete from audit_log`，并行跑会互相抹掉对方刚插的行（表现为条数断言对不上，
+跟业务代码无关）。
 
 ## 8. 明确不做（防过度设计）
 
 - 业务配置的 env 覆盖层——已删除；YAML 只供默认值（缺行时），运行期唯一编辑入口是 UI。
 - roles/permissions 表、动态角色——AUTH.md 既定代码级枚举。
 - 软删除、乐观锁——后台模版单管理员写路径，唯一约束 + 整段 upsert 足够。
-- 读写分离、多库路由——单实例单库假设不变；池上限已可配（`runtime.db_max_connections` + `RTP_DB_MAX_CONNECTIONS`），其余参数（acquire_timeout 5s）仍取默认值。
+- 读写分离、多库路由——单实例单库假设不变；池上限已可配（`runtime.db_max_connections` + `RTP_DB_MAX_CONNECTIONS`），`acquire_timeout` 5s / `max_lifetime` 30min / `idle_timeout` 5min 是常量（`main.rs`），单条 SQL 的上限走 `runtime.db_statement_timeout_secs`。
 
 ## 9. 审计日志（opt-in，0003_audit_log.sql）
 
@@ -131,3 +139,44 @@ psql -d postgres -c "create role rtemp login password 'rtemp123' createdb" \
 - 模版默认给三个示例：`PUT /biz-config`、`DELETE /users/{id}`、`PUT /auth/password`；按需在 `api/mod.rs` 增删。
 - 查询 `GET /api/audit-logs`（admin+，倒序分页）。
 - **保留期清理**（`src/retain.rs`）：保留天数是业务配置 `audit.retention_days`（超级管理员在「系统管理 → 业务配置」改，落 `biz_config` 表）。`0` = 永久保留（出厂默认，老库升级不会突然删历史）；`>0` 删 `now() - days` 之前的行。任务每小时 tick 一次并现读配置（改完不用重启，最长一小时生效），`tokio::interval` 首 tick 立即触发所以重启后马上清一次。分批删（每批 5000、单轮上限 100 万行）避免长事务持锁挡住新审计插入；清理幂等，进程中途被杀下次接着删。
+
+## 10. 备份与恢复
+
+**要备份的是三样，缺一不可**，最容易漏的是第二样：
+
+| 东西 | 在哪 | 漏了会怎样 |
+| --- | --- | --- |
+| 数据库 | PG 库（用户、角色、`biz_config`、`audit_log`） | 账号与业务配置全没 |
+| 上传件 | `runtime.upload_dir`（默认 `server/data/uploads/`，头像，UUID 文件名） | **库里 `users.avatar` 还指着文件，文件没了** → 头像全裂。文件不在库里，pg_dump 备份不到它 |
+| 配置 | `RTP_*` env / `config/default.yaml`，尤其 `RTP_JWT_SECRET` | 数据不丢，但所有已签发 token 验签失败，所有人重登 |
+
+### 备份
+
+```bash
+# 库：自定义压缩格式（可并行恢复、可单独恢复某张表）
+pg_dump -Fc -f rtemp-$(date +%F).dump postgres://rtemp:rtemp123@localhost:5432/rtemp
+# 上传件：只同步新增
+rsync -a server/data/uploads/ /backup/rtemp/uploads-$(date +%F)/
+```
+
+- **顺序：先 dump 库，再拷上传目录**。反过来会留下"库里有记录、文件没备份到"的引用，恢复出来就是裂图；先库后文件最坏只是备份里多几个还没被引用的文件。
+- `pg_dump` 自带一致性快照（单事务），不需要停服；但它不锁写入，所以 dump 的时间点与 rsync 的时间点本来就不是同一刻——后台站的头像写入频率，这个误差无所谓。
+- 备份文件自己也要轮转，否则一年就是几百份：`find /backup/rtemp -name 'rtemp-*.dump' -mtime +14 -delete`。挂 cron 或 systemd timer 都是一行命令的事。
+- 审计表可能是最大的那张（出厂 `audit.retention_days: 0` 是永久保留，见 §9）。备份吃紧就先定保留期，而不是去调压缩级别。
+
+### 恢复
+
+```bash
+createdb rtemp postgres://rtemp:rtemp123@localhost:5432/rtemp
+pg_restore --no-owner -d postgres://rtemp:rtemp123@localhost:5432/rtemp rtemp-2026-12-23.dump
+# 上传件放回 runtime.upload_dir 指的目录（默认相对启动目录的 ./data/uploads）
+```
+
+- `--no-owner` 基本是必须的：dump 里记的是备份时那个 PG 角色名，换实例多半没有同名角色，不带就一路报错。
+- **恢复后不要手动改表**：服务启动会自己跑 `sqlx::migrate!()`（§2 的时序），迁移幂等；手动补列只会让 `_sqlx_migrations` 的版本号对不上，下次启动直接炸。
+- 恢复完的三条验收：`select count(*) from users;` 与 `select count(*) from audit_log;` 跟备份前对得上；`GET /api/ready` 返回 `code:0`；用一个备份前就知道存在的账号登录一次（能登录 = 密码哈希与密钥都还在正确状态）。
+- 恢复到空新库时 `biz_config` 的值会随 dump 一起回来（库是事实源，YAML 的 `biz` 段只在缺行时补插，§4）——别指望"改 YAML 就能改回默认"。
+
+### 密钥不是备份，是另一件事
+
+`RTP_JWT_SECRET` 不在库里。换掉它不影响任何数据，但所有已签发的 token 立刻验签失败（前端跳登录页）。备份脚本里要带上它（或从部署平台注入），但别跟 dump 放在同一个可读位置。

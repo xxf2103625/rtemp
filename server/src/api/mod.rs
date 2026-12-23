@@ -151,6 +151,17 @@ pub fn router(state: AppState) -> Router {
         tracing::warn!(dir = %state.config.static_dir, "static dir missing, serving API only");
         app.fallback(api_404_no_spa)
     };
+    // /api 处理超时（`runtime.request_timeout_secs`，默认 10s）。挂在 access **之内**
+    // （先注册的更靠内）：超时也必须留下一行 access，那条恰恰是最想看的那条。
+    // 配 0 时整层不挂（src/timeout.rs）
+    let app = if state.config.request_timeout.is_zero() {
+        app
+    } else {
+        app.layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            crate::timeout::layer,
+        ))
+    };
     // access log（`runtime.log.access`，默认开）：只在打开时挂这层，关掉时一个请求
     // 都不多走。位置选在 rid 各层**之内**（后面注册的层更靠外），响应回到这里时
     // `x-request-id` 已由 Propagate 写好，能一起记进这行；只记 /api/*，见 api/access.rs
@@ -1637,20 +1648,34 @@ mod contract_tests {
     fn api_doc_and_route_table_agree() {
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../docs/API.md");
         let md = std::fs::read_to_string(root).expect("读不到 docs/API.md");
-        let src = include_str!("mod.rs");
+        // 扫 src/api/ 下**所有** .rs，不是只扫 mod.rs：路由挪进子模块、或另开一个 Router
+        // 再 merge 进来，也要照样被数到。只扫一个文件的后果是"两边都解析不出"，
+        // 双向 diff 为空、测试照样绿
+        let api_dir = concat!(env!("CARGO_MANIFEST_DIR"), "/src/api");
+        let mut src = String::new();
+        for entry in std::fs::read_dir(api_dir).expect("读不到 src/api 目录") {
+            let path = entry.expect("读目录项失败").path();
+            if path.extension().is_some_and(|e| e == "rs") {
+                src.push_str(&std::fs::read_to_string(&path).expect("读源文件失败"));
+            }
+        }
 
         let doc = doc_endpoints(&md);
-        let routes = route_endpoints(src);
+        let routes = route_endpoints(&src);
 
-        // 解析本身要先可信，否则"两边都解析出 0 条"会假装通过
-        assert!(
-            doc.len() >= 15,
-            "文档只解析出 {} 条接口，八成是标题格式变了",
+        // 解析本身要先可信，否则"两边都解析出 0 条"会假装通过。
+        // 这里是精确条数：加接口时把它一起改上去，解析器哪天数不对就立刻响
+        const ENDPOINTS: usize = 21;
+        assert_eq!(
+            doc.len(),
+            ENDPOINTS,
+            "文档解析出 {} 条接口（期望 {ENDPOINTS}），八成是 `#### METHOD /path` 标题格式变了",
             doc.len()
         );
-        assert!(
-            routes.len() >= 15,
-            "路由表只解析出 {} 条接口，八成是 .route 写法变了",
+        assert_eq!(
+            routes.len(),
+            ENDPOINTS,
+            "路由表解析出 {} 条接口（期望 {ENDPOINTS}），八成是 .route 写法变了或新增了接口",
             routes.len()
         );
 

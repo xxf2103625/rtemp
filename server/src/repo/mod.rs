@@ -9,7 +9,7 @@ pub(crate) mod memory;
 mod pg;
 
 #[cfg(not(feature = "memory-store"))]
-pub use pg::{PgAuditStore, PgBizStore, PgUserStore, seed_users};
+pub use pg::{PgAuditStore, PgBizStore, PgUserStore, connect_pool, seed_users};
 
 use async_trait::async_trait;
 use chrono::{DateTime, Local, NaiveDate};

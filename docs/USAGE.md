@@ -96,6 +96,8 @@ rtemp/
 | `RTP_DATABASE_URL` | `postgres://rtemp:rtemp123@localhost:5432/rtemp` | PostgreSQL 连接串 |
 | `RTP_UPLOAD_DIR` | `./data/uploads` | 上传件（头像）落盘目录，启动即建；**要放持久化存储并随库备份**（文件不在数据库里） |
 | `RTP_UPLOAD_MAX_MB` | `2` | 单张上传大小上限（1~20 MB） |
+| `RTP_REQUEST_TIMEOUT_SECS` | `10` | 单个 `/api` 请求从进来到响应头就绪的上限（0 ~ 300 秒，0 = 不限制且整层不挂）。超时回 50400 信封（不是静默断开），access log 仍留下一行。没有它，一条被锁住的查询会让请求无限挂着：前端 15 秒就放弃了，服务端还占着连接 |
+| `RTP_DB_STATEMENT_TIMEOUT_SECS` | `8` | 单条 SQL 的上限（建连接时 `set statement_timeout`，0 = 交给 PG 默认不限）。**必须小于** `RTP_REQUEST_TIMEOUT_SECS`，否则永远是请求超时先响、只看到 504 而看不到真正的 DB 错误（启动即校验）。这层才是真正把 PG CPU 收回来的一方：请求超时只丢弃 future，SQL 还在服务端跑（`src/timeout.rs`） |
 | `RTP_DB_MAX_CONNECTIONS` | `10` | 连接池上限（1~100，上限受 PG `max_connections` 约束）。并发 DB 请求的第一道天花板：实测 90 并发打列表、上限 10 时 p50 从 ~10ms 涨到 70ms（排队等连接）。经验值 = PG `max_connections` ÷ 实例数，留余量给运维连接 |
 | `RTP_JWT_SECRET` | `rtemp-dev-secret-change-me` | **生产必改**，HS256 签名密钥；空值拒绝启动，出厂值 release 构建拒绝启动 |
 | `RTP_JWT_EXPIRES_SECS` | `86400` | token 有效期（秒），合法区间 1 ~ 2592000。它同时决定吊销缓存的保留时长（TTL 取此值）；**调小**后已签发的旧 token 仍按旧 `exp` 存活，而吊销条目按新值提前回收，可能提前"复活"——调小后等旧 token 自然过期再依赖吊销 |
@@ -380,9 +382,13 @@ RTP_JWT_SECRET=<强随机> ./target/release/rtemp-server
 ## 7. 测试
 
 ```bash
+make check                         # 一把梭：后端 fmt+clippy+test，前端 lint+test+build
+make server-check                  # 只跑后端
+make web-check                     # 只跑前端
+
 cd server && cargo test            # 后端单测 + HTTP 层测试
-cd server && cargo test -- --ignored --test-threads=1   # PG 集成测试（需 RTP_TEST_DATABASE_URL）
-cd server && cargo clippy          # lint
+cd server && cargo test -- --ignored --test-threads=1   # PG 集成测试（需 RTP_TEST_DATABASE_URL；必须串行，见 DB.md §7）
+cd web && pnpm lint                # oxlint（hooks 正确性 + 可疑写法，见 TECH.md 工具链）
 cd web && pnpm test                # 前端单测（vitest：role 逻辑 + http 信封拦截器）
 cd web && pnpm build               # tsc 类型检查 + 构建
 ```

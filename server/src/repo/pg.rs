@@ -1,12 +1,13 @@
 //! PostgreSQL 实现：sqlx runtime 查询（构建期不要求数据库在线，docs/TECH.md）。
 
 use async_trait::async_trait;
-use sqlx::postgres::{PgPool, PgRow};
+use sqlx::postgres::{PgPool, PgPoolOptions, PgRow};
 use sqlx::{AssertSqlSafe, Row};
 use uuid::Uuid;
 
 use crate::auth::Role;
 use crate::biz_config::BizConfig;
+use crate::config::Config;
 use crate::error::{AppError, AppResult};
 use crate::repo::{
     AuditEntry, AuditFilter, AuditRecord, AuditStore, BizStore, DUMMY_HASH, UserRec, UserRepo,
@@ -281,6 +282,39 @@ impl UserRepo for PgUserStore {
     }
 }
 
+/// 建连接池（启动时序第一步，docs/DB.md §2）。放在仓储层而不是 `main.rs` 里，是为了
+/// 让 `after_connect` 那段进得了测试：`statement_timeout` 到底有没有设进会话，只有
+/// 真库能验（memory-store 与不连库的单测根本不会走这条路径）。
+pub async fn connect_pool(config: &Config) -> Result<PgPool, sqlx::Error> {
+    let opts = PgPoolOptions::new()
+        .max_connections(config.db_max_connections)
+        .acquire_timeout(std::time::Duration::from_secs(5))
+        // 连接最多活 30 分钟：PG 重启或主备切换后，不用等空闲回收才换掉旧连接
+        .max_lifetime(std::time::Duration::from_secs(30 * 60))
+        // 空闲 5 分钟就还回 PG：后台站大部分时间没流量，别长期占着 max_connections
+        .idle_timeout(std::time::Duration::from_secs(5 * 60));
+    let statement_timeout_ms = config.db_statement_timeout.as_millis() as u64;
+    if statement_timeout_ms == 0 {
+        return opts.connect(&config.database_url).await;
+    }
+    // 单条 SQL 的硬上限。PG 默认 `statement_timeout = 0`（不限）：一条被锁住的查询会
+    // 无限持有连接，前端 15 秒就放弃了，服务端还在等一个不会回来的查询。
+    // SET 不接受绑定参数，只能拼字面量；拼进去的是 u64，没有注入面，所以这里用
+    // AssertSqlSafe 明确认领（sqlx 0.9 对动态 SQL 串的要求）。
+    opts.after_connect(move |conn, _meta| {
+        Box::pin(async move {
+            sqlx::query(AssertSqlSafe(format!(
+                "set statement_timeout = {statement_timeout_ms}"
+            )))
+            .execute(conn)
+            .await
+            .map(|_| ())
+        })
+    })
+    .connect(&config.database_url)
+    .await
+}
+
 /// 种子账号（docs/DB.md §5）：argon2 哈希进程内计算。
 /// 仅空表写入：删掉的种子账号重启不复活；`on conflict` 只兜多实例首启竞态。
 pub async fn seed_users(pool: &PgPool) -> AppResult<()> {
@@ -522,6 +556,45 @@ mod pg_tests {
         let pool = PgPool::connect(&url).await.expect("连接测试库失败");
         sqlx::migrate!().run(&pool).await.expect("迁移失败");
         pool
+    }
+
+    /// 连接建立时那句 `set statement_timeout` 真的进了会话：慢 SQL 被 PG 掐掉，错误里
+    /// 要能看出是谁掐的。配 0 时一个 SET 都不发，会话值必须和不经过这层的连接一致。
+    /// 只能对真库验——after_connect 在 memory-store 与不连库的单测里压根不跑。
+    #[tokio::test]
+    #[ignore]
+    async fn pool_sets_statement_timeout() {
+        let (mut cfg, _) = crate::config::Config::load().expect("读不到 config/default.yaml");
+        cfg.database_url = std::env::var("RTP_TEST_DATABASE_URL")
+            .expect("需要 RTP_TEST_DATABASE_URL（本地开发库）");
+        cfg.db_statement_timeout = std::time::Duration::from_millis(500);
+
+        let pool = connect_pool(&cfg).await.expect("连接测试库失败");
+        let e = sqlx::query("select pg_sleep(5)")
+            .execute(&pool)
+            .await
+            .expect_err("500ms 的上限该把 5 秒的 pg_sleep 掐掉");
+        assert!(
+            e.to_string().contains("statement timeout"),
+            "要看得出是 PG 侧掐的，不是请求超时那层丢弃 future: {e}"
+        );
+        pool.close().await;
+
+        // 配 0 = 不限制：与一个完全没经过这层的连接读到的会话值必须一致
+        cfg.db_statement_timeout = std::time::Duration::ZERO;
+        let plain = test_pool().await;
+        let baseline: (String,) = sqlx::query_as("select current_setting('statement_timeout')")
+            .fetch_one(&plain)
+            .await
+            .unwrap();
+        let pool = connect_pool(&cfg).await.expect("连接测试库失败");
+        let got: (String,) = sqlx::query_as("select current_setting('statement_timeout')")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(got, baseline, "配 0 就不该改动会话默认值");
+        pool.close().await;
+        plain.close().await;
     }
 
     /// 审计写入 + 倒序分页（id desc 做 tiebreaker，最新在前）

@@ -21,6 +21,12 @@ pub struct Config {
     /// PG 连接池上限；memory-store 构建不建池，同样只作配置面完整
     #[cfg_attr(feature = "memory-store", allow(dead_code))]
     pub db_max_connections: u32,
+    /// 单个 `/api` 请求从进来到响应头就绪的上限；零 = 不限制（那层不挂）
+    pub request_timeout: std::time::Duration,
+    /// 单条 SQL 的上限（建连接时 `set statement_timeout`）；零 = 交给 PG 默认。
+    /// memory-store 构建不建池，字段保留仅为配置面完整
+    #[cfg_attr(feature = "memory-store", allow(dead_code))]
+    pub db_statement_timeout: std::time::Duration,
     pub jwt_secret: String,
     pub jwt_expires_secs: i64,
     pub cors_origins: Vec<String>,
@@ -75,6 +81,10 @@ pub struct RuntimeFile {
     pub port: u16,
     pub database_url: String,
     pub db_max_connections: u32,
+    /// 单个 `/api` 请求的上限（秒），0 = 不限制
+    pub request_timeout_secs: u64,
+    /// 单条 SQL 的上限（秒），0 = 交给 PG 默认；必须小于上面那个
+    pub db_statement_timeout_secs: u64,
     pub jwt_secret: String,
     pub jwt_expires_secs: i64,
     /// 显式允许出厂密钥跑 release（默认 false；debug 构建隐式放行、仅告警）
@@ -101,6 +111,29 @@ fn env_parse<T: std::str::FromStr>(key: &str, default: T) -> AppResult<T> {
             .map_err(|_| AppError::Internal(anyhow::anyhow!("{key} 无效: {v}"))),
         Err(_) => Ok(default),
     }
+}
+
+/// 超时的范围与相互关系：两项各自 0 ~ 300 秒（0 = 关闭该项），且 DB 上限必须**小于**
+/// 请求上限——反过来的话永远是请求超时先响（50400），把真正的原因（慢查询、锁等待）
+/// 藏起来，部署的人只看到一堆 504
+fn check_timeouts(request_secs: u64, statement_secs: u64) -> AppResult<()> {
+    for (key, value) in [
+        ("request_timeout_secs", request_secs),
+        ("db_statement_timeout_secs", statement_secs),
+    ] {
+        if value > 300 {
+            return Err(AppError::Internal(anyhow::anyhow!(
+                "{key} 需在 0 ~ 300 之间（0 = 不限制），当前 {value}（见 docs/USAGE.md §3）"
+            )));
+        }
+    }
+    if request_secs > 0 && statement_secs >= request_secs {
+        return Err(AppError::Internal(anyhow::anyhow!(
+            "db_statement_timeout_secs({statement_secs}) 必须小于 request_timeout_secs({request_secs})：\
+             否则永远是请求超时先响，看不到真正的数据库错误（见 docs/USAGE.md §3）"
+        )));
+    }
+    Ok(())
 }
 
 /// JWT fail-fast：空密钥一律拒绝；出厂值 release 构建致命（debug 仅告警），
@@ -212,6 +245,10 @@ impl Config {
         check_jwt(&jwt_secret, jwt_expires_secs, allow_dev)?;
         let db_max_connections = env_parse("RTP_DB_MAX_CONNECTIONS", r.db_max_connections)?;
         check_pool(db_max_connections)?;
+        let request_timeout_secs = env_parse("RTP_REQUEST_TIMEOUT_SECS", r.request_timeout_secs)?;
+        let db_statement_timeout_secs =
+            env_parse("RTP_DB_STATEMENT_TIMEOUT_SECS", r.db_statement_timeout_secs)?;
+        check_timeouts(request_timeout_secs, db_statement_timeout_secs)?;
 
         let cors_origins: Vec<String> = env_or("RTP_CORS_ORIGINS", &r.cors_origins.join(","))
             .split(',')
@@ -260,6 +297,8 @@ impl Config {
                 port: env_parse("RTP_PORT", r.port)?,
                 database_url: env_or("RTP_DATABASE_URL", &r.database_url),
                 db_max_connections,
+                request_timeout: std::time::Duration::from_secs(request_timeout_secs),
+                db_statement_timeout: std::time::Duration::from_secs(db_statement_timeout_secs),
                 jwt_secret,
                 jwt_expires_secs,
                 cors_origins,
@@ -291,6 +330,9 @@ mod tests {
         assert_eq!(cfg.cors_origins, vec!["http://localhost:5173".to_string()]);
         // 出厂不信任任何代理：反代部署必须自己配（src/client_ip.rs）
         assert!(cfg.trusted_proxies.is_empty());
+        // 超时默认值：DB 8s < 请求 10s < 前端 15s，从内到外三层依次兜住
+        assert_eq!(cfg.db_statement_timeout, std::time::Duration::from_secs(8));
+        assert_eq!(cfg.request_timeout, std::time::Duration::from_secs(10));
         assert_eq!(cfg.db_max_connections, 10);
         assert_eq!(biz.site.name, "rtemp 后台管理");
         assert_eq!(biz.pagination.default_size, 20);
@@ -309,6 +351,19 @@ mod tests {
         assert_eq!(cfg.log.file_level, "info");
         assert_eq!(cfg.log.file_rotate, "daily");
         assert_eq!(cfg.log.file_keep_days, 14, "默认留 14 天，别把磁盘写满");
+    }
+
+    /// 超时的两条约束：取值范围，以及"DB 必须比请求短"。反过来的配置不是更宽松，
+    /// 而是永远只能看到 50400，把真正的原因藏起来
+    #[test]
+    fn timeout_relation_is_checked() {
+        assert!(check_timeouts(10, 8).is_ok());
+        assert!(check_timeouts(0, 30).is_ok(), "请求侧关闭时不比大小");
+        assert!(check_timeouts(10, 0).is_ok(), "DB 侧关闭 = 交给 PG 默认");
+        let e = check_timeouts(10, 10).expect_err("相等也算反了：请求侧会先响");
+        assert!(e.to_string().contains("必须小于"), "错误要说清关系: {e}");
+        assert!(check_timeouts(301, 0).is_err());
+        assert!(check_timeouts(0, 301).is_err());
     }
 
     /// 日志配置全部启动期 fail-fast：静默回落会让人以为开了其实没开

@@ -13,6 +13,14 @@ runtime:
   # 实测 90 并发打列表接口、上限 10 时 p50 从 ~10ms 涨到 70ms。
   # 经验值：PG max_connections（默认 100）÷ 实例数，留余量给运维连接。
   db_max_connections: 10
+  # 单个 /api 请求的上限（秒）：从进来到响应头就绪。0 = 不限制（那层整个不挂）。
+  # 没有它，一条被锁住的查询会让请求无限挂着——前端 15 秒就放弃了，服务端还占着连接。
+  # 超时回 50400（docs/API.md 错误码表），不是静默断开。
+  request_timeout_secs: 10
+  # 单条 SQL 的上限（秒），建连接时 set statement_timeout。0 = 交给 PG 默认（不限）。
+  # 必须小于上面那个，否则永远是请求超时先响，你只看到 504 而看不到真正的 DB 错误。
+  # 这层才是真正把 PG CPU 收回来的一方：请求超时只是丢弃 future，SQL 还在服务端跑。
+  db_statement_timeout_secs: 8
   jwt_secret: rtemp-dev-secret-change-me
   jwt_expires_secs: 86400
   # 出厂密钥仅 debug 构建自动放行（告警）；release 构建必须换密钥，

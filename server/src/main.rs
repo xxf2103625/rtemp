@@ -11,6 +11,7 @@ mod repo;
 mod respond;
 mod retain;
 mod state;
+mod timeout;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -46,10 +47,7 @@ async fn main() {
     // 启动时序（docs/DB.md §2）：连接 → 迁移 → 种子 → 加载业务配置
     #[cfg(not(feature = "memory-store"))]
     let (users, biz_store, biz, audit) = {
-        let pool = sqlx::postgres::PgPoolOptions::new()
-            .max_connections(config.db_max_connections)
-            .acquire_timeout(std::time::Duration::from_secs(5))
-            .connect(&config.database_url)
+        let pool = repo::connect_pool(&config)
             .await
             .expect("数据库连接失败（RTP_DATABASE_URL，见 docs/USAGE.md §1）");
         sqlx::migrate!().run(&pool).await.expect("数据库迁移失败");
