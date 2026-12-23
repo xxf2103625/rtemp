@@ -21,6 +21,8 @@ uuid = { version = "1.29.3", features = ["v4", "serde"] }
 chrono = { version = "0.4.46", features = ["serde"] }
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
+# 文件通道：按天滚动 + non_blocking（磁盘 IO 不占请求线程，见 src/logging.rs）
+tracing-appender = "0.2"
 thiserror = "2"
 anyhow = "1"
 sqlx = { version = "0.9.1", features = ["runtime-tokio", "tls-rustls", "postgres", "chrono", "uuid", "json", "migrate"] }

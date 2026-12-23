@@ -25,6 +25,31 @@ runtime:
   # 经 /uploads/* 公开读（<img> 带不了 Authorization，UUID 文件名即不可枚举凭证）
   upload_dir: ./data/uploads
   upload_max_mb: 2
+  # 日志：控制台与文件两条通道，级别各自独立（人读的一路、留档的一路）。
+  # 两个 *_level 的取值完全同 RUST_LOG：
+  #   单个级别（由吵到静）trace < debug < info < warn < error < off
+  #   按 target 精调（逗号分隔）rtemp_server=debug,sqlx=warn,tower_http=info
+  #   留空 "" = 回落到 RUST_LOG；RUST_LOG 也没有则用构建默认
+  #                 （debug 构建 rtemp_server=debug，release 构建 info）
+  # 注意裸词是 target 名不是级别：写 "nfo" 这种拼错的级别不报错，但一条都不打。
+  # 非法值（如 info=o）启动即报错，不静默回落。
+  log:
+    # 写 stdout：容器/systemd 前台部署保持 true
+    console: true
+    # 控制台级别，可选：trace | debug | info | warn | error | off（由吵到静）
+    # 也可按 target 精调，如 rtemp_server=debug,sqlx=warn；留空 = 回落 RUST_LOG
+    console_level: ""
+    # 写文件（与控制台同一种文本格式，只是没有颜色）：默认关，要留档的部署显式打开
+    file: false
+    file_dir: ./logs
+    # 文件级别，可选：trace | debug | info | warn | error | off（由吵到静）
+    # 也可按 target 精调，如 rtemp_server=debug,sqlx=warn；留空 = 回落 RUST_LOG
+    # 出厂给 info（比控制台安静一档），要 debug 备查就改成 debug
+    file_level: info
+    # daily = 每天换文件（rtemp-server.log.YYYY-MM-DD）；never = 单文件自己滚
+    file_rotate: daily
+    # 启动时删掉文件名日期早于 N 天的滚动文件；0 = 不清理（防写满磁盘）
+    file_keep_days: 14
 
 biz:
   site:

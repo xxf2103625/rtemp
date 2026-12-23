@@ -101,9 +101,37 @@ rtemp/
 | `RTP_ALLOW_DEV_JWT_SECRET` | `false` | 演示场景显式放行出厂密钥（debug 构建隐式放行、仅告警） |
 | `RTP_CORS_ORIGINS` | `http://localhost:5173` | 允许的跨域来源，逗号分隔；精确匹配（`*` 不是通配符），非法值启动即报错 |
 | `RTP_STATIC_DIR` | `../web/dist` | 前端产物目录，不存在则只暴露 API |
-| `RUST_LOG` | `rtemp_server=debug,tower_http=debug` | 日志过滤 |
+| `RTP_LOG_CONSOLE` | `true` | 是否写 stdout（控制台/容器日志） |
+| `RTP_LOG_CONSOLE_LEVEL` | 空（回落 `RUST_LOG`） | 控制台级别，见 §3.2 |
+| `RTP_LOG_FILE` | `false` | 是否写文件日志（**出厂默认关**） |
+| `RTP_LOG_FILE_DIR` | `./logs` | 文件日志目录，启动即建（相对启动目录，即 `server/logs/`） |
+| `RTP_LOG_FILE_LEVEL` | `info` | 文件级别，可与控制台不同，见 §3.2 |
+| `RTP_LOG_FILE_ROTATE` | `daily` | `daily` 每天换文件 / `never` 单文件 |
+| `RTP_LOG_FILE_KEEP_DAYS` | `14` | 启动时删掉更早的滚动文件，`0` = 不清理 |
+| `RUST_LOG` | 未设 | 日志过滤的**总闸与兜底**：两个 `*_LEVEL` 留空时才用它，两者都没设则用构建默认（§3.2） |
 
-### 3.2 业务共享配置
+### 3.2 日志：控制台与文件双通道
+
+装配在 `server/src/logging.rs`：`Registry` 上挂两个 `fmt::Layer`，**每个 layer 各带一个 `EnvFilter`**——单个全局 filter 做不到"屏幕上只看 warn、文件里留 debug 备查"。
+
+| | 控制台 | 文件 |
+| --- | --- | --- |
+| 开关 / 级别 | `RTP_LOG_CONSOLE` / `RTP_LOG_CONSOLE_LEVEL` | `RTP_LOG_FILE` / `RTP_LOG_FILE_LEVEL` |
+| 出厂默认 | 开，级别随构建（debug 构建 `rtemp_server=debug`，release `info`） | **关**；开起来默认 `info` |
+| 格式 | 文本（时间戳 + 级别 + target + span 字段），TTY 才带颜色 | 同一种文本，无颜色 |
+| 落点 | stdout | `file_dir`（默认 `./logs` → `server/logs/`，已 gitignore） |
+| 写法 | 同步 | `non_blocking` 后台线程，磁盘 IO 不占请求线程 |
+
+- **级别取值同 `RUST_LOG`**：单个级别 `trace|debug|info|warn|error|off`（由吵到静），或按 target 精调 `rtemp_server=debug,sqlx=warn`。
+- **优先级定死**：`*_LEVEL` > `RUST_LOG` > 构建默认。留空是"交给上一层"的意思，不是"关掉"。
+- **非法值启动即失败**（`runtime.log.file_level 无效: …`），不静默回落——静默回落会让人以为开了 debug 其实没开。注意 `EnvFilter` 的语义边界：**裸词是 target 名不是级别**，写 `nfo` 这种拼错的级别合法但一条都不打。
+- **两条通道不能同时关**（等于进程静默，出事只能靠猜），启动即报错。
+- **滚动与回收**：`daily` 产出 `rtemp-server.log.YYYY-MM-DD`（UTC 日期）；启动时删掉文件名日期早于 `file_keep_days` 的滚动文件（`never` 那个不带日期的主文件永不删）。按大小切割没做——`tracing-appender` 只自带时间滚动，真要按尺寸交给 logrotate 或平台。
+- **同一 `file_dir` 只允许一个进程写**（滚动文件名不含 pid，多实例会交错）；多实例各配各的目录，或直接只走 stdout 交给平台采集。
+- 按天滚动只在**写入时**换文件，空闲跨天不会自己切；`keep_days` 的清理在启动时跑一次，长期不重启的进程靠外部清理。
+- 排障口径两边一致：`grep 'rid=<响应头里的 id>'`，stdout 与文件同一种格式（`X-Request-Id` 见 §4）。
+
+### 3.3 业务共享配置
 
 唯一事实源是 `biz_config` 表，**无 env 覆盖层**（设计依据见 [DB.md](DB.md) §4）。默认值 = YAML `biz` 段，仅在表缺对应行时写入（首启/删行后）；行存在后改 YAML 不影响运行值。运行期唯一编辑入口是页面 **系统管理 → 业务配置**（admin），保存即校验、落库、热生效，重启不丢。恢复出厂：删对应行后重启（按 YAML 补插）。
 
@@ -246,7 +274,8 @@ RTP_JWT_SECRET=<强随机> ./target/release/rtemp-server
 
 - [ ] `RTP_JWT_SECRET` 已换强随机值
 - [ ] 种子账号 admin 密码已改——没改的话仪表盘顶部会一直挂着"还在用出厂默认口令"的警告（`/api/dashboard/summary` 的 `default_password_in_use`），点「立即修改」即可
-- [ ] `RUST_LOG=rtemp_server=info` 降噪
+- [ ] 日志降噪：release 构建默认已是 `info`；要更静就 `RTP_LOG_CONSOLE_LEVEL=warn`（§3.2）
+- [ ] 需要留档就打开 `RTP_LOG_FILE=true` 并确认 `RTP_LOG_FILE_KEEP_DAYS`（默认 14 天）与磁盘水位；容器里也可以只留 stdout 交给平台采集。`file_dir` 默认 `./logs`（相对启动目录），换路径要指到持久化卷
 - [ ] `RTP_DB_MAX_CONNECTIONS` 按实例数与 PG `max_connections` 核算（§3.1）
 - [ ] `RTP_UPLOAD_DIR` 指向持久化卷并纳入备份（上传的头像不在数据库里，只备库会丢图）；多实例共享上传要换共享存储或对象存储
 - [ ] 探针分开设：liveness 用 `GET /api/health`（不查库，库断了也 200），readiness 用 `GET /api/ready`（探库，失败 503 → LB 摘流量）。把 ready 当 liveness 会在数据库抖动时把好进程反复杀掉
@@ -276,3 +305,6 @@ cd web && pnpm build               # tsc 类型检查 + 构建
 | 暗色主题四周白边 | 自定义全局样式覆盖了 `html/body` 底色（antd 变量作用域不含 body），参考 `web/src/styles/global.css` |
 | 启动报"数据库连接失败" | PG 未启动或连接串不对：`brew services list` 确认 `postgresql@17 started`；或临时 `cargo run --features memory-store` |
 | 415 Expected request with Content-Type | 手搓 curl 忘了 `-H 'Content-Type: application/json'`，前端 axios 无此问题 |
+| 找不到日志文件 | 文件通道出厂默认关（`RTP_LOG_FILE=false`）；打开后落在 `file_dir`，默认相对启动目录的 `./logs`（即 `server/logs/`） |
+| 配了级别却没效果 | 优先级是 `*_LEVEL` > `RUST_LOG` > 构建默认；另外裸词是 target 名不是级别（`nfo` 这种拼错不报错但一条不打），见 §3.2 |
+| 启动报"日志无处可去" | `console` 与 `file` 被同时关掉了，至少留一条 |

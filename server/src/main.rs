@@ -4,6 +4,7 @@ mod biz_config;
 mod config;
 mod error;
 mod extract;
+mod logging;
 mod rate;
 mod repo;
 mod respond;
@@ -21,16 +22,16 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 #[tokio::main]
 async fn main() {
     dotenvy::dotenv().ok();
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "rtemp_server=debug,tower_http=debug".into()),
-        )
-        .init();
 
     // YAML 默认值 + RTP_* 覆盖；返回（运行时配置，业务配置默认值）
     let (config, biz_defaults) =
         config::Config::load().expect("配置加载失败（config/default.yaml，docs/USAGE.md §3）");
+
+    // 订阅者在配置之后装配：文件通道开不开、写到哪、什么级别都来自配置。
+    // 配置本身读不到时靠上面 expect 的 panic（stderr）就够定位。
+    // 命名绑定（不是 `let _ =`）是必须的：guard 一 drop，文件日志立刻停止（src/logging.rs）。
+    let _logging =
+        logging::setup(&config.log).expect("日志初始化失败（runtime.log，docs/USAGE.md §3.2）");
 
     // 上传目录启动就建好：路径不可写要在这里炸，而不是等第一次上传才 500
     std::fs::create_dir_all(&config.upload_dir)

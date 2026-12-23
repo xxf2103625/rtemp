@@ -28,6 +28,26 @@ pub struct Config {
     /// 上传件落盘目录（经 `/uploads/*` 公开读）与单文件上限
     pub upload_dir: String,
     pub upload_max_mb: u32,
+    /// 日志通道配置（控制台/文件双通道，见 src/logging.rs）
+    pub log: LogConfig,
+}
+
+/// `runtime.log` 段：两条通道各自独立开关与级别。
+///
+/// 级别字符串原样存着，解析与校验在 `logging::validate_filter`（启动期 fail-fast）；
+/// 空串是合法值，含义是"回落到 `RUST_LOG`"。
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LogConfig {
+    pub console: bool,
+    pub console_level: String,
+    pub file: bool,
+    pub file_dir: String,
+    pub file_level: String,
+    /// `daily`（每天换文件）| `never`（单文件）
+    pub file_rotate: String,
+    /// 启动时删除后缀日期早于 N 天的滚动文件；0 = 不清理
+    pub file_keep_days: u32,
 }
 
 /// `config/default.yaml` 全文（两段都必须完整，deny_unknown_fields 防手滑）
@@ -53,6 +73,7 @@ pub struct RuntimeFile {
     pub static_dir: String,
     pub upload_dir: String,
     pub upload_max_mb: u32,
+    pub log: LogConfig,
 }
 
 fn env_or(key: &str, default: &str) -> String {
@@ -117,6 +138,41 @@ fn check_upload_mb(max_mb: u32) -> AppResult<u32> {
     Ok(max_mb)
 }
 
+/// 日志配置校验：全部在启动期跑，宁可起不来也不要"以为开了其实没开"。
+///
+/// - 两条通道不能同时关（那样进程日志无处可去，出事只能靠猜）；
+/// - `file_rotate` 白名单（写错会让滚动策略静默变成另一种）；
+/// - 保留天数上限挡手滑输入的天文数字（0 = 不清理，语义明确）；
+/// - 开文件通道却没目录 = 配置写漏；
+/// - 级别字符串必须能解析成 `EnvFilter`。
+fn check_log(log: &LogConfig) -> AppResult<()> {
+    if !log.console && !log.file {
+        return Err(AppError::Internal(anyhow::anyhow!(
+            "runtime.log.console 与 runtime.log.file 不能同时为 false：那样日志无处可去"
+        )));
+    }
+    if !matches!(log.file_rotate.as_str(), "daily" | "never") {
+        return Err(AppError::Internal(anyhow::anyhow!(
+            "runtime.log.file_rotate 只能是 daily 或 never，当前 {:?}",
+            log.file_rotate
+        )));
+    }
+    if log.file_keep_days > 3650 {
+        return Err(AppError::Internal(anyhow::anyhow!(
+            "runtime.log.file_keep_days 至多为 3650（0 表示不清理），当前 {}",
+            log.file_keep_days
+        )));
+    }
+    if log.file && log.file_dir.trim().is_empty() {
+        return Err(AppError::Internal(anyhow::anyhow!(
+            "开了 runtime.log.file 却没配 file_dir：不知道往哪写"
+        )));
+    }
+    crate::logging::validate_filter(&log.console_level, "runtime.log.console_level")?;
+    crate::logging::validate_filter(&log.file_level, "runtime.log.file_level")?;
+    Ok(())
+}
+
 impl Config {
     /// 读 YAML 默认值并应用 RTP_* 覆盖，返回（运行时配置，业务配置默认值）。
     /// 文件路径可用 `RTP_CONFIG_FILE` 指定，默认 `config/default.yaml`。
@@ -151,6 +207,17 @@ impl Config {
         // YAML 默认值本身必须合法（否则首启落库时才炸）
         file.biz.validate()?;
 
+        let log = LogConfig {
+            console: env_parse("RTP_LOG_CONSOLE", r.log.console)?,
+            console_level: env_or("RTP_LOG_CONSOLE_LEVEL", &r.log.console_level),
+            file: env_parse("RTP_LOG_FILE", r.log.file)?,
+            file_dir: env_or("RTP_LOG_FILE_DIR", &r.log.file_dir),
+            file_level: env_or("RTP_LOG_FILE_LEVEL", &r.log.file_level),
+            file_rotate: env_or("RTP_LOG_FILE_ROTATE", &r.log.file_rotate),
+            file_keep_days: env_parse("RTP_LOG_FILE_KEEP_DAYS", r.log.file_keep_days)?,
+        };
+        check_log(&log)?;
+
         Ok((
             Self {
                 host: env_or("RTP_HOST", &r.host),
@@ -163,6 +230,7 @@ impl Config {
                 static_dir: env_or("RTP_STATIC_DIR", &r.static_dir),
                 upload_dir: env_or("RTP_UPLOAD_DIR", &r.upload_dir),
                 upload_max_mb: check_upload_mb(env_parse("RTP_UPLOAD_MAX_MB", r.upload_max_mb)?)?,
+                log,
             },
             file.biz,
         ))
@@ -194,6 +262,56 @@ mod tests {
         );
         assert_eq!(cfg.upload_max_mb, 2);
         assert!(!cfg.upload_dir.is_empty());
+        // 日志：默认只走控制台，文件通道留给部署显式打开（src/logging.rs）
+        assert!(cfg.log.console);
+        assert!(cfg.log.console_level.is_empty(), "留空 = 回落 RUST_LOG");
+        assert!(!cfg.log.file);
+        assert_eq!(cfg.log.file_dir, "./logs");
+        assert_eq!(cfg.log.file_level, "info");
+        assert_eq!(cfg.log.file_rotate, "daily");
+        assert_eq!(cfg.log.file_keep_days, 14, "默认留 14 天，别把磁盘写满");
+    }
+
+    /// 日志配置全部启动期 fail-fast：静默回落会让人以为开了其实没开
+    #[test]
+    fn log_config_fail_fast() {
+        let base = LogConfig {
+            console: true,
+            console_level: String::new(),
+            file: false,
+            file_dir: "./data/logs".into(),
+            file_level: "info".into(),
+            file_rotate: "daily".into(),
+            file_keep_days: 14,
+        };
+        assert!(check_log(&base).is_ok());
+
+        // 两条通道都关 = 日志无处可去
+        let both_off = LogConfig {
+            file: false,
+            ..base.clone()
+        };
+        let mut off = both_off.clone();
+        off.console = false;
+        assert!(check_log(&off).is_err());
+
+        // rotate 白名单、保留天数上限、开文件却没目录
+        let mut bad_rotate = base.clone();
+        bad_rotate.file_rotate = "weekly".into();
+        assert!(check_log(&bad_rotate).is_err());
+        let mut too_many = base.clone();
+        too_many.file_keep_days = 4000;
+        assert!(check_log(&too_many).is_err());
+        let mut no_dir = base.clone();
+        no_dir.file = true;
+        no_dir.file_dir = "  ".into();
+        assert!(check_log(&no_dir).is_err());
+
+        // 级别字符串必须能解析，且报错要点出字段名
+        let mut bad_level = base.clone();
+        bad_level.file_level = "everything=very".into();
+        let err = check_log(&bad_level).unwrap_err().to_string();
+        assert!(err.contains("runtime.log.file_level"), "{err}");
     }
 
     #[test]

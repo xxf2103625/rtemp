@@ -3,8 +3,9 @@ web/node_modules
 web/dist
 .env
 *.db
-# 运行期上传件（头像等），不属于源码
+# 运行期上传件（头像等）与文件日志，不属于源码
 server/data/
+server/logs/
 .DS_Store
 .idea/
 .vscode/

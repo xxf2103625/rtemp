@@ -54,7 +54,7 @@ Node.js 官方支持状态（2026-12，新发布节奏：每年 4 月一个大�
 | validator | 0.21.0 | 入参校验 |
 | serde / serde_json | 1.0.230 | 序列化 |
 | tower-http | 0.7.1 | CORS、Trace、静态文件（生产托管前端产物） |
-| tracing / tracing-subscriber | 0.1.45 / 0.3.24 | 日志 |
+| tracing / tracing-subscriber / tracing-appender | 0.1.45 / 0.3.24 / 0.2 | 日志：控制台与文件双通道、按天滚动（USAGE §3.2） |
 | dotenvy | 0.15.7 | `.env` 注入 `RTP_*` 覆盖项（默认值在 YAML，env 只做覆盖） |
 | serde_yaml_ng | 0.10 | `config/default.yaml` 解析（runtime + biz 默认值唯一入口；serde_yaml 官方后继） |
 | mimalloc | 0.1.52 | 全局分配器 |
