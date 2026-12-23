@@ -89,15 +89,40 @@ pub async fn login(
     Json(body): Json<LoginIn>,
 ) -> AppResult<Resp<serde_json::Value>> {
     body.validate()?;
-    let rec = state
+    // 口令失败按 IP + 用户名两个维度记账（src/rate.rs::LoginLockout）。
+    // 顺序是"先验密、再记账"：锁定期内也验密，密码对就放行并清零，
+    // 所以攻击者拿错密码只能把自己挡在外面，锁不死合法用户。
+    let rec = match state
         .users
         .verify_login(&body.username, &body.password)
         .await?
-        .ok_or_else(|| {
+    {
+        Some(rec) => {
+            state.lockout.record_success(addr.ip(), &body.username);
+            rec
+        }
+        None => {
             // 爆破信号必须留痕（此前失败零日志）
             tracing::warn!(username = ?body.username, ip = %addr.ip(), "login failed");
-            AppError::BadRequest(BAD_CREDENTIALS.to_string())
-        })?;
+            let rest = state.lockout.record_failure(
+                addr.ip(),
+                &body.username,
+                chrono::Utc::now().timestamp(),
+            );
+            return Err(match rest {
+                Some(secs) => {
+                    tracing::warn!(
+                        username = ?body.username,
+                        ip = %addr.ip(),
+                        cooldown_secs = secs,
+                        "login locked"
+                    );
+                    AppError::TooManyRequests(format!("登录失败次数过多，请 {secs} 秒后再试"))
+                }
+                None => AppError::BadRequest(BAD_CREDENTIALS.to_string()),
+            });
+        }
+    };
     if rec.status == 0 {
         tracing::warn!(username = ?body.username, ip = %addr.ip(), "login blocked: disabled");
         return Err(AppError::Forbidden("账号已停用".to_string()));

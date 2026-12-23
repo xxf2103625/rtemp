@@ -79,7 +79,6 @@ async fn main() {
         users,
         biz_store,
         audit,
-        std::sync::Arc::new(rate::LoginLimiter::default()),
         revocations,
     );
     tracing::info!(site = %state.biz.read().site.name, "business config loaded");

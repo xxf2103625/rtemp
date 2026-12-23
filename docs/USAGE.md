@@ -395,7 +395,7 @@ cd web && pnpm build               # tsc 类型检查 + 构建
 | `pnpm install` 报 engine 不满足 | Node < 22.22（react-router 8 约束），升级 Node |
 | 端口占用 | 后端 `RTP_PORT=8081`；前端 `pnpm dev --port 5174` 并同步 `RTP_CORS_ORIGINS` |
 | 登录后接口全 401 | `RTP_JWT_SECRET` 中途改过，旧 token 验签失败，清 localStorage 重登 |
-| 登录返回 42900 | 同 IP 超过 10 次/分钟（反代后按代理 IP 计），等一分钟或改 `src/rate.rs` 阈值 |
+| 登录返回 42900 | 两种闸：同 IP 超过 10 次/分钟（`LoginLimiter`），或 15 分钟内口令连错 5 次（`LoginLockout`，按 IP 与用户名两个维度分别记）。等冷静期过去或改 `src/rate.rs` 顶部阈值。**反代后所有用户共享代理 IP**，此时 IP 维度等于全局闸：某个人手抖 5 次，别人输错密码也会立刻吃 429（正确密码仍放行，所以不至于把人锁死）——按拓扑改取 X-Forwarded-For 才是根治 |
 | release 构建拒绝启动 | 出厂 JWT 密钥 fail-fast：注入 `RTP_JWT_SECRET` 或显式 `RTP_ALLOW_DEV_JWT_SECRET=true` |
 | 刚改完密码/被停用就 401 | 正常：吊销黑名单立即生效（AUTH.md §3）。重启服务会清空缓存，重启前被吊销的 token 重新可用直到自然过期 |
 | 暗色主题四周白边 | 自定义全局样式覆盖了 `html/body` 底色（antd 变量作用域不含 body），参考 `web/src/styles/global.css` |

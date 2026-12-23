@@ -347,7 +347,6 @@ mod http_tests {
             users,
             biz_store,
             audit,
-            std::sync::Arc::new(crate::rate::LoginLimiter::default()),
             std::sync::Arc::new(Revocations::new(86_400)),
         );
         let app = router(state.clone());
@@ -698,7 +697,9 @@ mod http_tests {
         assert_eq!(json["code"], 40100);
     }
 
-    /// 登录限流：同 IP 第 11 次 → 42900，按 IP 隔离
+    /// 登录限流：同 IP 第 11 次 → 42900，按 IP 隔离。
+    /// 用**正确口令**打：限流看的是尝试次数（中间件在验密之前），而正确口令每次都把
+    /// `LoginLockout` 清零，于是不与"连错 5 次锁定"那条阈值互相干扰
     #[tokio::test]
     async fn login_rate_limit_per_ip() {
         let (app, _) = app().await;
@@ -710,21 +711,75 @@ mod http_tests {
                 .extension(axum::extract::connect_info::ConnectInfo(
                     format!("{ip}:1").parse::<std::net::SocketAddr>().unwrap(),
                 ))
-                .body(Body::from(
-                    r#"{"username":"nobody","password":"wrong-pass"}"#,
-                ))
+                .body(Body::from(r#"{"username":"admin","password":"admin123"}"#))
                 .unwrap()
         };
         for i in 0..10 {
             let (status, json) = body_json(&app, login("9.9.9.9")).await;
-            assert_eq!(status, StatusCode::BAD_REQUEST, "第 {i} 次应正常拒绝口令");
-            assert_eq!(json["code"], 40000);
+            assert_eq!(status, StatusCode::OK, "第 {i} 次还没到限流阈值");
+            assert_eq!(json["code"], 0);
         }
         let (status, json) = body_json(&app, login("9.9.9.9")).await;
         assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
         assert_eq!(json["code"], 42900);
         let (status, _) = body_json(&app, login("9.9.9.8")).await;
-        assert_eq!(status, StatusCode::BAD_REQUEST, "限流必须按 IP 隔离");
+        assert_eq!(status, StatusCode::OK, "限流必须按 IP 隔离");
+    }
+
+    /// 口令失败锁定（`src/rate.rs::LoginLockout`）：第 5 次失败 → 42900，
+    /// 且**按 IP 与用户名两个维度分别收敛**；锁定期内正确密码照样放行
+    #[tokio::test]
+    async fn login_lockout_by_ip_and_username() {
+        let (app, _) = app().await;
+        let login = |ip: &'static str, user: &str, pass: &str| {
+            Request::builder()
+                .method("POST")
+                .uri("/api/auth/login")
+                .header("content-type", "application/json")
+                .extension(axum::extract::connect_info::ConnectInfo(
+                    format!("{ip}:1").parse::<std::net::SocketAddr>().unwrap(),
+                ))
+                .body(Body::from(format!(
+                    r#"{{"username":"{user}","password":"{pass}"}}"#
+                )))
+                .unwrap()
+        };
+        // 同一个 IP 连着错 4 次：还没到阈值，仍是普通口令错误
+        for i in 1..5 {
+            let (status, json) = body_json(&app, login("9.9.9.7", "admin", "nope")).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "第 {i} 次不该锁");
+            assert_eq!(json["code"], 40000);
+        }
+        let (status, json) = body_json(&app, login("9.9.9.7", "admin", "nope")).await;
+        assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "第 5 次必须锁上");
+        assert_eq!(json["code"], 42900);
+        assert!(
+            json["msg"].as_str().is_some_and(|m| m.contains("秒后再试")),
+            "得告诉用户还要等多久：{json}"
+        );
+        // 锁定期内正确密码必须放行，否则"一直输错"就能把管理员锁死（DoS 由防守方承担）
+        let (status, _) = body_json(&app, login("9.9.9.7", "admin", "admin123")).await;
+        assert_eq!(status, StatusCode::OK, "锁定期内正确密码必须放行");
+        let (status, json) = body_json(&app, login("9.9.9.7", "admin", "nope")).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "成功登录已把计数清零");
+        assert_eq!(json["code"], 40000);
+
+        // 用户名维度：分布式撞库每个 IP 只打一次，第 5 个 IP 也要撞上锁
+        for ip in ["9.9.8.1", "9.9.8.2", "9.9.8.3", "9.9.8.4"] {
+            let (status, json) = body_json(&app, login(ip, "nobody", "nope")).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{ip} 第一次不该锁");
+            assert_eq!(json["code"], 40000);
+        }
+        let (status, json) = body_json(&app, login("9.9.8.5", "nobody", "nope")).await;
+        assert_eq!(
+            status,
+            StatusCode::TOO_MANY_REQUESTS,
+            "同一用户名跨 IP 也要攒够（只按 IP 就漏了）"
+        );
+        assert_eq!(json["code"], 42900);
+        // 换个用户名，不受这个用户名的锁牵连（9.9.8.5 自己只攒了 1 次）
+        let (status, _) = body_json(&app, login("9.9.8.5", "viewer", "nope")).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "锁按维度隔离");
     }
 
     /// 本人改密：旧密码必须正确；改后旧 token 仍可用（无状态设计），
