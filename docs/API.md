@@ -165,6 +165,8 @@ interface UserRow {      // 列表行，比 UserMe 多 status/updated_at
 - **文件名服务端生成**（UUID + 探测出的扩展名），用户输入不参与路径，`../` 与畸形文件名免疫；因此每个文件内容不可变，响应带 `Cache-Control: public, max-age=31536000, immutable`（404 不带，避免"先请求后写入"被钉死）。
 - 大小上限 `runtime.upload_max_mb`（默认 2 MB，框架层 body 上限同步放宽到"上限 + 1 MiB 边界开销"）。超限/非图片/无 `file` 字段 → 40000 中文描述。
 - `/uploads/*` **公开可读**（`<img>` 带不了 Authorization，UUID 名即不可枚举的凭证），不鉴权；文件落在 `runtime.upload_dir`。模版不建 uploads 表、不做缩略图，也不回收"上传后没保存"或删号后的残留文件。
+- **服务端不存原图、不缩放**：前端（`web/src/components/AvatarCrop.tsx`）在浏览器里就把图裁成 256×256 并压成 WebP（该浏览器不支持 WebP 时回落 JPEG），传上来的就是这张几 KB 的成品（实测 1.2 MB 的 PNG → 4.3 KB）。服务端只嗅探字节 + 落盘，没有图像解码器。
+- **这条路由不吃 `runtime.request_timeout_secs`**，用自己的 120 秒预算（`api/upload.rs::UPLOAD_BUDGET`，与前端 `UPLOAD_TIMEOUT_MS` 对齐）：multipart 的 body 在 handler 里读，客户端上行时间会全算进全局那 10 秒——实测 2 MB 按 120 KB/s 上行时 3.2 秒就 504。
 
 #### PUT /api/auth/password
 

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { App, Button, Space, Tag, Typography } from "antd";
-import { BulbOutlined, KeyOutlined } from "@ant-design/icons";
+import { App, Avatar, Button, Space, Tag, Upload, Typography } from "antd";
+import { BulbOutlined, KeyOutlined, ScissorOutlined } from "@ant-design/icons";
+import { AvatarCropModal } from "../../src/components/AvatarCrop";
 import Auth from "../../src/components/Auth";
 import BatchTable, { type BatchAction } from "../../src/components/BatchTable";
 import ChangePasswordModal from "../../src/components/ChangePasswordModal";
@@ -28,8 +29,11 @@ const rows: Row[] = [
   { id: 3, name: "这条会失败", status: 1 },
 ];
 
-// Promise.withResolvers 要 lib es2024，本项目的 target 还没到，先用构造器形式
-const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+const wait = (ms: number) => {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  setTimeout(resolve, ms);
+  return promise;
+};
 
 /** 业务组件预览 */
 export default function Business() {
@@ -39,6 +43,11 @@ export default function Business() {
   const wide = useAtLeast("lg");
   const medium = useAtLeast("md");
   const [vw, setVw] = useState(window.innerWidth);
+  // 头像裁剪演示：cropFile 是刚选的原图，result 是裁完压缩出来的那张
+  const [cropFile, setCropFile] = useState<File | null>(null);
+  const [cropResult, setCropResult] = useState<{ url: string; from: number; to: number; type: string } | null>(
+    null,
+  );
   // Hint 内部那份判定没导出，这里同条件再问一次，好把当前设备的结论写在旁边
   const canHover = window.matchMedia("(hover: hover)").matches;
 
@@ -177,6 +186,38 @@ export default function Business() {
       </Demo>
 
       <Demo
+        title="AvatarCropModal（头像裁剪 + 压缩）"
+        used="pages/Profile.tsx「选图上传」"
+        note="react-easy-crop 只负责选区，输出是自己那 40 行 canvas：256×256、优先 WebP（不支持时 toBlob 会静默回 PNG，所以按 blob 的真实 type 再压一次 JPEG）。放在浏览器做是因为服务端只嗅探字节 + 落盘，没有图像解码器，而头像在界面上最大 64px——原图（手机随手就是 4000×3000）根本不上传。"
+        id="dev-biz-avatar"
+      >
+        <Line>
+          <Upload
+            beforeUpload={(f) => {
+              setCropResult(null);
+              setCropFile(f);
+              return false;
+            }}
+            showUploadList={false}
+            accept="image/png,image/jpeg,image/webp,image/gif"
+          >
+            <Button icon={<ScissorOutlined />}>选图并裁剪</Button>
+          </Upload>
+          {cropResult && (
+            <>
+              <Avatar src={cropResult.url} size={64} shape="square" />
+              <Typography.Text type="secondary">
+                原图 {cropResult.from} KB → 上传这张 {cropResult.to} KB（{cropResult.type}）
+              </Typography.Text>
+            </>
+          )}
+          {!cropResult && (
+            <Typography.Text type="secondary">选一张大图试试，能看到压缩前后的体积差。</Typography.Text>
+          )}
+        </Line>
+      </Demo>
+
+      <Demo
         title="PageHeader / HeaderBreadcrumb / useAtLeast 的约定"
         used="router/BasicLayout.tsx（全站）、router/meta.ts（唯一登记处）"
         note="大标题在内容区上方、面包屑在顶栏导航按钮右侧，两处都只查 router/meta.ts 的一行登记。本页没登记，所以你现在看到的顶栏没有面包屑、内容区没有大标题——那就是 crumbsFor() 返回 null 的样子。"
@@ -198,6 +239,20 @@ export default function Business() {
           </Typography.Paragraph>
         </Space>
       </Demo>
+        <AvatarCropModal
+          file={cropFile}
+          onCancel={() => setCropFile(null)}
+          onCropped={(blob) => {
+            setCropFile(null);
+            if (cropResult) URL.revokeObjectURL(cropResult.url);
+            setCropResult({
+              url: URL.createObjectURL(blob),
+              from: Math.max(1, Math.round((cropFile?.size ?? 0) / 1024)),
+              to: Math.max(1, Math.round(blob.size / 1024)),
+              type: blob.type,
+            });
+          }}
+      />
     </PreviewPage>
   );
 }

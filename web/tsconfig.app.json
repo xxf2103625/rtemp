@@ -2,11 +2,11 @@
   "compilerOptions": {
     "composite": true,
     "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.app.tsbuildinfo",
-    // ES2023：change-array-by-copy（toSorted/toReversed）要 lib 跟上；实际产物语法
-    // 由 vite 的 build.target 决定，这里只是类型面
-    "target": "ES2023",
+    // ES2024：change-array-by-copy（toSorted/toReversed）与 Promise.withResolvers 要 lib
+    // 跟上；实际产物语法由 vite 的 build.target 决定，这里只是类型面
+    "target": "ES2024",
     "useDefineForClassFields": true,
-    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
     "module": "ESNext",
     "moduleResolution": "bundler",
     "moduleDetection": "force",

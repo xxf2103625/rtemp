@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { usePolicy } from "../api/biz";
 import { api } from "../api/http";
 import type { RoleItem, UploadResult, UserMe } from "../api/types";
+import { AvatarCropModal } from "../components/AvatarCrop";
 import { QueryError } from "../components/QueryState";
 import { useAuth } from "../store/auth";
 
@@ -30,12 +31,19 @@ export default function Profile() {
   const [avatar, setAvatar] = useState<string | null>(user?.avatar ?? null);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
+  // 刚选中、还没裁的原图。裁完就丢，服务端从来见不到它
+  const [cropFile, setCropFile] = useState<File | null>(null);
 
   /** 上传只改本地待保存的 avatar；点保存才写库（失败原因由 http 拦截器弹过） */
-  const doUpload = async (file: File) => {
+  const doUpload = async (blob: Blob) => {
     setUploading(true);
     try {
-      const r = await api.upload<UploadResult>("/uploads", file);
+      // 文件名按真实编码给：服务端只认字节、扩展名自己生成，但给对了排查时不迷惑
+      const ext = blob.type === "image/jpeg" ? "jpg" : "webp";
+      const r = await api.upload<UploadResult>(
+        "/uploads",
+        new File([blob], `avatar.${ext}`, { type: blob.type }),
+      );
       setAvatar(r.url);
       message.success("已上传，点保存后生效");
     } catch {
@@ -73,19 +81,19 @@ export default function Profile() {
         </Form.Item>
         <Form.Item
           label="选择头像"
-          extra={`从内置头像集选，或上传自己的图片（PNG / JPEG / WebP / GIF，单张 ≤ ${policy?.upload.max_mb ?? 2} MB）`}
+          extra={`从内置头像集选，或上传自己的图片（PNG / JPEG / WebP / GIF，单张 ≤ ${policy?.upload.max_mb ?? 2} MB）。选完会先让你裁成正方形，传上去的是 256×256 压缩图，原图不上传`}
         >
           <Space wrap size={12} align="start">
             <Upload
               beforeUpload={(f) => {
-                void doUpload(f);
-                return false; // 阻止 antd 自己发请求，走统一的 api 封装
+                setCropFile(f);
+                return false; // 阻止 antd 自己发请求：先裁剪，再走统一的 api 封装
               }}
               showUploadList={false}
               accept="image/png,image/jpeg,image/webp,image/gif"
             >
               <Button icon={<UploadOutlined />} loading={uploading}>
-                上传头像
+                选图上传
               </Button>
             </Upload>
             <Button type="link" onClick={() => setAvatar(null)} disabled={!avatar}>
@@ -161,6 +169,14 @@ export default function Profile() {
           </Button>
         </Form.Item>
       </Form>
+      <AvatarCropModal
+        file={cropFile}
+        onCancel={() => setCropFile(null)}
+        onCropped={(blob) => {
+          setCropFile(null);
+          void doUpload(blob);
+        }}
+      />
     </Card>
   );
 }
