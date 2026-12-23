@@ -20,8 +20,8 @@ import {
 } from "@ant-design/icons";
 import { Outlet, useLocation, useNavigate } from "react-router";
 import { useSite, useSiteTitle } from "../api/biz";
-import { allows } from "../auth/role";
-import { titleOf } from "./meta";
+import { canVisit, titleOf } from "./meta";
+import RequireRole from "./RequireRole";
 import ChangePasswordModal from "../components/ChangePasswordModal";
 import HeaderBreadcrumb from "../components/HeaderBreadcrumb";
 import Hint from "../components/Hint";
@@ -34,6 +34,12 @@ import { useResolvedTheme } from "../store/theme";
 import { previewMenu } from "../../dev/preview";
 
 const { Header, Sider, Content } = Layout;
+
+/**
+ * 系统管理分组下的页面。谁能看哪一页由 `meta.ts` 的 `requires` 决定，这里只列清单——
+ * 角色再在这里判一遍就会出现"菜单藏了但 URL 进得去"那种两头不一致。
+ */
+const SYSTEM_PAGES = ["/system/users", "/system/biz-config", "/system/audit-logs"] as const;
 
 /**
  * 断点照 AdminLTE 4 的出厂设置：官方 demo 是 `<body class="layout-fixed sidebar-expand-lg">`——
@@ -72,22 +78,19 @@ export default function BasicLayout() {
   }, [location.pathname, wide]);
 
   const roles = user?.roles ?? [];
-  const canAdmin = allows(roles, "admin");
+  const systemPages = SYSTEM_PAGES.filter((p) => canVisit(p, roles));
 
   const items: MenuProps["items"] = [
     // 文案与页面标题区同源，见 router/meta.ts
     { key: "/dashboard", icon: <DashboardOutlined />, label: titleOf("/dashboard") },
-    ...(canAdmin
+    // 一页都看不到就不留空分组
+    ...(systemPages.length
       ? [
           {
             key: "/system",
             icon: <SettingOutlined />,
             label: titleOf("/system"),
-            children: [
-              { key: "/system/users", label: titleOf("/system/users") },
-              { key: "/system/biz-config", label: titleOf("/system/biz-config") },
-              { key: "/system/audit-logs", label: titleOf("/system/audit-logs") },
-            ],
+            children: systemPages.map((p) => ({ key: p, label: titleOf(p) })),
           },
         ]
       : []),
@@ -140,7 +143,7 @@ export default function BasicLayout() {
       items={items}
       selectedKeys={[location.pathname]}
       defaultOpenKeys={[
-        ...(canAdmin ? ["/system"] : []),
+        ...(systemPages.length ? ["/system"] : []),
         ...(import.meta.env.DEV ? ["/dev"] : []),
       ]}
       style={{ borderInlineEnd: "none" }}
@@ -247,7 +250,10 @@ export default function BasicLayout() {
           <PageHeader />
           {/* 路由级分包（router/index.tsx）的兜底：切页时短暂 loading */}
           <Suspense fallback={<Spin style={{ marginTop: 96 }} />}>
-            <Outlet />
+            {/* 越权直敲 URL 落 403 页，侧栏与顶栏还在，用户能直接跳去别的页面 */}
+            <RequireRole>
+              <Outlet />
+            </RequireRole>
           </Suspense>
         </Content>
         <ChangePasswordModal open={pwdOpen} onClose={() => setPwdOpen(false)} />

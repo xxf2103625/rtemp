@@ -184,6 +184,8 @@ rtemp/
 | `/api/auth/me`、`logout`、`PUT /auth/password`、`PUT /auth/profile`、`GET /auth/policy`、`/api/roles`、`/api/dashboard/summary` | 任意登录态 | |
 | `/api/users` 全部 CRUD | admin+ | viewer 一律 403 |
 
+前端镜像同规则的地方有两处，读的是同一份 `web/src/router/meta.ts`（每条路由的 `requires`）：侧栏菜单按它过滤，页面守卫（`router/RequireRole.tsx`）按它把越权直敲 URL 的人换成 **403 页**（侧栏与顶栏保留，可直接跳走）。菜单藏了但 URL 进得去、或者反过来把管理员挡在门外，都是这两处不同步造成的，改路由时只改 `meta.ts` 一处。
+
 跨资源约束（handler 内判定，前端镜像同规则）：
 
 - 非 super_admin 对 super_admin 账号：列表不可见、单资源读与变更一律 404（不可见语义，不泄漏存在性）。
