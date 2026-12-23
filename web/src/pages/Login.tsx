@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Button, Card, Form, Input, Typography } from "antd";
 import { useNavigate, useSearchParams } from "react-router";
 import { useSite, useSiteTitle } from "../api/biz";
@@ -11,6 +12,8 @@ interface LoginForm {
 
 export default function Login() {
   const [form] = Form.useForm<LoginForm>();
+  // 登录中：Enter 与点按钮走的是同一条提交路径（原生表单提交），不锁住就会连发多次请求
+  const [submitting, setSubmitting] = useState(false);
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const redirect = params.get("redirect");
@@ -18,6 +21,7 @@ export default function Login() {
   useSiteTitle(site?.name, "rtemp 后台管理");
 
   const onFinish = async ({ username, password }: LoginForm) => {
+    setSubmitting(true);
     try {
       await login(username, password);
       navigate(redirect && redirect.startsWith("/") ? redirect : "/dashboard", {
@@ -25,6 +29,8 @@ export default function Login() {
       });
     } catch {
       // 错误提示已由 http 拦截器弹出
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -61,7 +67,7 @@ export default function Login() {
             <Input.Password placeholder="密码" autoComplete="current-password" />
           </Form.Item>
           <Form.Item style={{ marginBottom: 12 }}>
-            <Button type="primary" htmlType="submit" block>
+            <Button type="primary" htmlType="submit" block loading={submitting}>
               登录
             </Button>
           </Form.Item>
